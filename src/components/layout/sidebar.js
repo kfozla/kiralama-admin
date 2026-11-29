@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   CalendarPlus,
   Search,
+  Headset,
 } from "lucide-react";
 
 const mainMenu = [
@@ -78,6 +79,13 @@ const rezervasyonMenu = [
     label: "Rezervasyon Takvimi",
     href: "/rezervasyonlar/takvim",
     icon: CalendarRange,
+  },
+];
+const OperasyonMerkeziMenu = [
+  {
+    label: "Operasyon Merkezi",
+    href: "/operasyon-merkezi",
+    icon: Headset,
   },
 ];
 const muhasebeMenu = [
@@ -207,6 +215,12 @@ export default function Sidebar({ isOpen, onClose }) {
         <MenuGroup
           title="Rezervasyon İşlemleri"
           items={rezervasyonMenu}
+          pathname={pathname}
+          onClose={onClose}
+        />
+        <MenuGroup
+          title="Operasyon Merkezi"
+          items={OperasyonMerkeziMenu}
           pathname={pathname}
           onClose={onClose}
         />

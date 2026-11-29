@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.1",
+    "@microsoft/signalr": "^11.0.0",
     "@tiptap/extension-link": "^3.32.0",
     "@tiptap/extension-underline": "^3.32.0",
     "@tiptap/pm": "^3.32.0",
@@ -22,6 +23,7 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-hook-form": "^7.90.0",
+    "react-icons": "^5.7.0",
     "recharts": "^3.10.1",
     "sonner": "^2.0.8",
     "zod": "^4.6.6"
