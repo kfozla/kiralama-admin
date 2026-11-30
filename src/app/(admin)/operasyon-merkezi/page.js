@@ -1,119 +1,108 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Headset, MessageSquareMore, Wifi } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Headset } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+
 import { createOperationsConnection } from "@/app/lib/operationsSignalR";
+import { sendConversationMessage } from "@/app/lib/operationsMessaging";
+
+import {
+  useWhatsAppConversations,
+  useWhatsAppMessages,
+} from "@/hooks/useOperationsWhatsApp";
 
 import ConversationList from "@/components/operasyon-merkezi/conversationList";
 import ChatWindow from "@/components/operasyon-merkezi/chatWindow";
 import CustomerDetails from "@/components/operasyon-merkezi/customerDetails";
 
-import {
-  getUnifiedConversations,
-  getConversationMessages,
-  sendConversationMessage,
-} from "@/app/lib/operationsMessaging";
-
 export default function OperationCenterPage() {
-  const [conversations, setConversations] = useState([]);
+  const queryClient = useQueryClient();
+
   const [selected, setSelected] = useState(null);
-  const [messages, setMessages] = useState([]);
   const [realtimeStatus, setRealtimeStatus] = useState("connecting");
-
-  const [loading, setLoading] = useState(true);
-  const [messagesLoading, setMessagesLoading] = useState(false);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
 
-  // Aktif konuşmayı polling callback'lerinde güncel tutuyoruz.
-  const selectedRef = useRef(null);
-  const messagesRequestRef = useRef(0);
+  // Konuşma listesi
+  const conversationsQuery = useWhatsAppConversations();
 
-  const loadConversations = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
+  const conversations = useMemo(() => {
+    const pages = conversationsQuery.data?.pages ?? [];
+    const unique = new Map();
 
-    try {
-      const data = await getUnifiedConversations();
-      setConversations(data);
-
-      setSelected((current) => {
-        if (!current) return null;
-
-        const updated = data.find((item) => item.id === current.id);
-        return updated || null;
-      });
-
-      setError("");
-    } catch (err) {
-      if (!silent) {
-        setError(err.message || "Konuşmalar yüklenemedi.");
-      }
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
-
-  const loadMessages = useCallback(async (conversation, silent = false) => {
-    if (!conversation) return;
-
-    const requestId = ++messagesRequestRef.current;
-
-    if (!silent) setMessagesLoading(true);
-
-    try {
-      const data = await getConversationMessages(conversation);
-
-      // Kullanıcı başka konuşmaya geçmişse eski yanıtı gösterme.
-      if (
-        requestId === messagesRequestRef.current &&
-        selectedRef.current?.id === conversation.id
-      ) {
-        setMessages(data);
-      }
-    } catch (err) {
-      if (!silent) {
-        setError(err.message || "Mesajlar yüklenemedi.");
-      }
-    } finally {
-      if (requestId === messagesRequestRef.current && !silent) {
-        setMessagesLoading(false);
+    for (const page of pages) {
+      for (const item of page.items) {
+        unique.set(item.id, item);
       }
     }
-  }, []);
+
+    return [...unique.values()].sort((a, b) => {
+      const timeA = new Date(a.lastMessageAt || 0).getTime();
+      const timeB = new Date(b.lastMessageAt || 0).getTime();
+
+      return (
+        timeB - timeA || Number(b.conversationId) - Number(a.conversationId)
+      );
+    });
+  }, [conversationsQuery.data]);
+
+  // Seçili konuşmanın güncel bilgilerini kullan.
+  // Liste refetch edilince müşteri detayları da güncellenir.
+  const activeConversation =
+    conversations.find((item) => item.id === selected?.id) ?? selected;
+
+  // Seçili konuşmanın mesajları
+  const messagesQuery = useWhatsAppMessages(activeConversation);
+
+  const messages = useMemo(() => {
+    const pages = messagesQuery.data?.pages ?? [];
+
+    // API her sayfayı eski -> yeni sırada döndürür.
+    // Önce eski sayfaları birleştiriyoruz.
+    return [...pages].reverse().flatMap((page) => page.items);
+  }, [messagesQuery.data]);
 
   function selectConversation(conversation) {
-    selectedRef.current = conversation;
-    messagesRequestRef.current++;
-
     setSelected(conversation);
-    setMessages([]);
-    setError("");
-
-    loadMessages(conversation);
   }
 
   function closeConversation() {
-    selectedRef.current = null;
-    messagesRequestRef.current++;
-
     setSelected(null);
-    setMessages([]);
+  }
+
+  async function refreshConversations() {
+    await queryClient.invalidateQueries({
+      queryKey: ["operations", "whatsapp", "conversations"],
+    });
   }
 
   async function handleSend(text) {
-    const conversation = selectedRef.current;
-
-    if (!conversation) {
+    if (!activeConversation) {
       throw new Error("Önce bir konuşma seçin.");
+    }
+
+    if (sending) {
+      throw new Error("Mesaj gönderimi devam ediyor.");
     }
 
     setSending(true);
 
     try {
-      const result = await sendConversationMessage(conversation, text);
+      const result = await sendConversationMessage(activeConversation, text);
 
-      await loadMessages(conversation, true);
-      await loadConversations(true);
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: [
+            "operations",
+            "whatsapp",
+            "messages",
+            activeConversation.id,
+          ],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["operations", "whatsapp", "conversations"],
+        }),
+      ]);
 
       return result;
     } finally {
@@ -121,11 +110,7 @@ export default function OperationCenterPage() {
     }
   }
 
-  // İlk yükleme
-  useEffect(() => {
-    loadConversations();
-  }, [loadConversations]);
-
+  // SignalR bağlantısı
   useEffect(() => {
     let disposed = false;
     let retryTimer = null;
@@ -134,13 +119,12 @@ export default function OperationCenterPage() {
     function refreshInbox() {
       if (disposed) return;
 
-      loadConversations(true);
-
-      const active = selectedRef.current;
-
-      if (active) {
-        loadMessages(active, true);
-      }
+      // Backend şimdilik sadece WhatsAppChanged
+      // gönderiyor, conversationId göndermiyor.
+      // Bu nedenle açık sorguları güncelliyoruz.
+      queryClient.invalidateQueries({
+        queryKey: ["operations", "whatsapp"],
+      });
     }
 
     const connection = createOperationsConnection({
@@ -159,16 +143,12 @@ export default function OperationCenterPage() {
       setRealtimeStatus("connecting");
 
       try {
-        // Başlatma işleminin tamamlanmasını takip ediyoruz.
         startPromise = connection.start();
-
         await startPromise;
 
         if (disposed) return;
 
         setRealtimeStatus("connected");
-        console.log("SignalR bağlantısı başarılı");
-
         refreshInbox();
       } catch (error) {
         if (disposed) return;
@@ -176,15 +156,13 @@ export default function OperationCenterPage() {
         console.error("SignalR bağlantı hatası:", error);
         setRealtimeStatus("disconnected");
 
-        // İlk bağlantı başarısızsa yeniden dene.
         retryTimer = setTimeout(connect, 10000);
       } finally {
         startPromise = null;
       }
     }
 
-    // Geliştirme ortamında effect cleanup'a
-    // başlamadan hemen önce fırsat tanır.
+    // React Strict Mode cleanup uyumluluğu
     const startupTimer = setTimeout(connect, 0);
 
     function onVisibilityChange() {
@@ -203,8 +181,6 @@ export default function OperationCenterPage() {
 
       document.removeEventListener("visibilitychange", onVisibilityChange);
 
-      // Negotiation sürerken stop çağırmak yerine
-      // start işleminin sonuçlanmasını bekle.
       const pendingStart = startPromise;
 
       async function cleanup() {
@@ -212,7 +188,7 @@ export default function OperationCenterPage() {
           try {
             await pendingStart;
           } catch {
-            // Başlatma zaten başarısız olmuş olabilir.
+            // Connection start başarısız olabilir.
           }
         }
 
@@ -221,11 +197,17 @@ export default function OperationCenterPage() {
 
       cleanup().catch(console.error);
     };
-  }, [loadConversations, loadMessages]);
+  }, [queryClient]);
+
+  // API hata mesajları
+  const apiError =
+    conversationsQuery.error?.message ||
+    (activeConversation && messagesQuery.error?.message) ||
+    "";
 
   return (
     <div className="flex h-[calc(100dvh-100px)] min-h-[480px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      {/* Üst başlık */}
+      {/* Başlık */}
       <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-5 py-4">
         <div className="flex items-center gap-3">
           <div className="rounded-xl bg-emerald-50 p-2.5 text-emerald-600">
@@ -236,79 +218,87 @@ export default function OperationCenterPage() {
             <h1 className="text-lg font-bold text-slate-900">
               Operasyon Merkezi
             </h1>
+
             <p className="text-xs text-slate-500">
               Müşteri mesajlarınızı tek yerden yönetin
             </p>
           </div>
         </div>
 
-        <div className="hidden items-center gap-2 rounded-full bg-slate-50 px-3 py-2 text-xs text-slate-500 sm:flex">
-          <div className="hidden items-center gap-2 rounded-full bg-slate-50 px-3 py-2 text-xs text-slate-600 sm:flex">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                realtimeStatus === "connected"
-                  ? "bg-emerald-500"
-                  : realtimeStatus === "reconnecting"
-                    ? "bg-amber-500"
-                    : "bg-red-500"
-              }`}
-            />
+        <div className="hidden items-center gap-2 rounded-full bg-slate-50 px-3 py-2 text-xs text-slate-600 sm:flex">
+          <span
+            className={`h-2 w-2 rounded-full ${
+              realtimeStatus === "connected"
+                ? "bg-emerald-500"
+                : realtimeStatus === "reconnecting"
+                  ? "bg-amber-500"
+                  : "bg-red-500"
+            }`}
+          />
 
-            {realtimeStatus === "connected"
-              ? "Canlı bağlantı"
-              : realtimeStatus === "reconnecting"
-                ? "Yeniden bağlanıyor..."
-                : realtimeStatus === "connecting"
-                  ? "Bağlanıyor..."
-                  : "Bağlantı kesildi"}
-          </div>
+          {realtimeStatus === "connected"
+            ? "Canlı bağlantı"
+            : realtimeStatus === "reconnecting"
+              ? "Yeniden bağlanıyor..."
+              : realtimeStatus === "connecting"
+                ? "Bağlanıyor..."
+                : "Bağlantı kesildi"}
         </div>
       </div>
 
-      {/* API hata alanı */}
-      {error && (
+      {/* Hata */}
+      {apiError && (
         <div
           role="alert"
           className="shrink-0 border-b border-red-100 bg-red-50 px-5 py-2 text-xs text-red-700"
         >
-          {error}
+          {apiError}
         </div>
       )}
 
       {/* Üç sütun */}
       <div className="flex min-h-0 flex-1">
-        {/* Sol: Konuşma listesi */}
+        {/* Konuşmalar */}
         <div
           className={`w-full shrink-0 border-r border-slate-200 lg:w-[320px] xl:w-[350px] ${
-            selected ? "hidden lg:block" : "block"
+            activeConversation ? "hidden lg:block" : "block"
           }`}
         >
           <ConversationList
             conversations={conversations}
-            selectedId={selected?.id}
+            selectedId={activeConversation?.id}
             onSelect={selectConversation}
-            onRefresh={() => loadConversations()}
-            loading={loading}
+            onRefresh={refreshConversations}
+            loading={conversationsQuery.isPending}
+            refreshing={conversationsQuery.isFetching}
+            hasMore={!!conversationsQuery.hasNextPage}
+            loadingMore={conversationsQuery.isFetchingNextPage}
+            onLoadMore={() => conversationsQuery.fetchNextPage()}
           />
         </div>
 
-        {/* Orta: Mesajlar */}
+        {/* Sohbet */}
         <main
-          className={`min-w-0 flex-1 ${selected ? "block" : "hidden lg:block"}`}
+          className={`min-w-0 flex-1 ${
+            activeConversation ? "block" : "hidden lg:block"
+          }`}
         >
           <ChatWindow
-            conversation={selected}
+            conversation={activeConversation}
             messages={messages}
-            loading={messagesLoading}
+            loading={!!activeConversation && messagesQuery.isPending}
             sending={sending}
             onSend={handleSend}
             onBack={closeConversation}
+            hasMore={!!messagesQuery.hasNextPage}
+            loadingMore={messagesQuery.isFetchingNextPage}
+            onLoadMore={() => messagesQuery.fetchNextPage()}
           />
         </main>
 
-        {/* Sağ: Müşteri detayları */}
+        {/* Müşteri detayları */}
         <div className="hidden w-[270px] shrink-0 border-l border-slate-200 2xl:block">
-          <CustomerDetails conversation={selected} />
+          <CustomerDetails conversation={activeConversation} />
         </div>
       </div>
     </div>

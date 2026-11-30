@@ -1,8 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Search, Inbox, RefreshCw } from "lucide-react";
-
+import { Search, Inbox, RefreshCw, Loader2 } from "lucide-react";
 import { FaWhatsapp, FaInstagram } from "react-icons/fa6";
 
 const FILTERS = [
@@ -12,11 +11,11 @@ const FILTERS = [
 ];
 
 export function PlatformIcon({ platform, size = 15 }) {
-  if (platform === "instagram") {
-    return <FaInstagram size={size} />;
-  }
-
-  return <FaWhatsapp size={size} />;
+  return platform === "instagram" ? (
+    <FaInstagram size={size} />
+  ) : (
+    <FaWhatsapp size={size} />
+  );
 }
 
 export function CustomerAvatar({ name, platform, avatarUrl, size = "md" }) {
@@ -32,7 +31,7 @@ export function CustomerAvatar({ name, platform, avatarUrl, size = "md" }) {
   return (
     <div className="relative shrink-0">
       <div
-        className={`${dimensions} overflow-hidden rounded-full bg-slate-100 flex items-center justify-center text-sm font-semibold text-slate-600`}
+        className={`${dimensions} flex items-center justify-center overflow-hidden rounded-full bg-slate-100 text-sm font-semibold text-slate-600`}
       >
         {avatarUrl ? (
           <img
@@ -74,6 +73,10 @@ export default function ConversationList({
   onSelect,
   onRefresh,
   loading,
+  refreshing,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }) {
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -97,25 +100,39 @@ export default function ConversationList({
     });
   }, [conversations, filter, search]);
 
+  function handleScroll(event) {
+    if (!hasMore || loadingMore || loading) return;
+
+    const element = event.currentTarget;
+
+    const distanceToBottom =
+      element.scrollHeight - element.scrollTop - element.clientHeight;
+
+    if (distanceToBottom < 120) {
+      onLoadMore?.();
+    }
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-white">
       <div className="border-b border-slate-100 p-5">
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-lg font-bold text-slate-900">Mesajlar</h2>
+
             <p className="mt-0.5 text-xs text-slate-500">
-              {conversations.length} konuşma
+              {conversations.length} konuşma yüklendi
             </p>
           </div>
 
           <button
             type="button"
             onClick={onRefresh}
-            disabled={loading}
+            disabled={refreshing}
             title="Konuşmaları yenile"
             className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50"
           >
-            <RefreshCw size={18} className={loading ? "animate-spin" : ""} />
+            <RefreshCw size={18} className={refreshing ? "animate-spin" : ""} />
           </button>
         </div>
 
@@ -124,10 +141,11 @@ export default function ConversationList({
             size={17}
             className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
           />
+
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Müşteri veya mesaj ara..."
+            placeholder="Yüklenen konuşmalarda ara..."
             className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pl-10 pr-3 text-sm text-slate-800 outline-none focus:border-emerald-500"
           />
         </div>
@@ -150,17 +168,26 @@ export default function ConversationList({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-2">
-        {filtered.length === 0 ? (
+      <div
+        onScroll={handleScroll}
+        className="min-h-0 flex-1 overflow-y-auto p-2"
+      >
+        {loading ? (
+          <div className="flex justify-center py-12">
+            <Loader2 size={24} className="animate-spin text-emerald-500" />
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center px-5 py-14 text-center">
             <Inbox size={28} className="text-slate-300" />
+
             <p className="mt-3 text-sm font-medium text-slate-600">
               Konuşma bulunamadı
             </p>
+
             <p className="mt-1 text-xs text-slate-400">
               {filter === "instagram"
                 ? "Instagram entegrasyonu henüz aktif değil."
-                : "Bu filtreye uygun konuşma yok."}
+                : "Yüklenen konuşmalarda eşleşme bulunamadı."}
             </p>
           </div>
         ) : (
@@ -184,6 +211,7 @@ export default function ConversationList({
                   <span className="truncate text-sm font-semibold text-slate-800">
                     {item.customerName}
                   </span>
+
                   <span className="shrink-0 text-[10px] text-slate-400">
                     {formatListTime(item.lastMessageAt)}
                   </span>
@@ -203,6 +231,24 @@ export default function ConversationList({
               </div>
             </button>
           ))
+        )}
+
+        {hasMore && !loading && (
+          <button
+            type="button"
+            onClick={onLoadMore}
+            disabled={loadingMore}
+            className="my-3 flex w-full items-center justify-center gap-2 rounded-lg py-3 text-xs font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+          >
+            {loadingMore ? (
+              <>
+                <Loader2 size={15} className="animate-spin" />
+                Yükleniyor...
+              </>
+            ) : (
+              "Daha fazla konuşma yükle"
+            )}
+          </button>
         )}
       </div>
     </div>

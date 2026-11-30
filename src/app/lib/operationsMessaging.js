@@ -1,7 +1,5 @@
 import apiClient from "./apiClient";
 
-// Backend tarihleri UTC döndürüyor.
-// Saat dilimi bilgisi yoksa Z ekleyerek doğru yorumlanmasını sağlıyoruz.
 function normalizeUtc(value) {
   if (!value) return null;
 
@@ -12,64 +10,94 @@ function normalizeUtc(value) {
   return `${value}Z`;
 }
 
-// ----------------------------------------------------
-// WHATSAPP - CONVERSATIONS
-// ----------------------------------------------------
-
-export async function getWhatsAppConversations() {
-  const response = await apiClient.get("/whatsapp/conversations");
-
-  return response.data.map((item) => ({
+function mapConversation(item) {
+  return {
     id: `whatsapp:${item.id}`,
     conversationId: item.id,
     platform: "whatsapp",
-
     customerName:
       item.customerName || item.customerWaId || "Bilinmeyen müşteri",
-
     customerId: item.customerWaId,
     accountId: item.whatsAppAccountId,
-
     lastMessage: item.lastMessage || "",
     lastMessageAt: normalizeUtc(item.lastMessageAtUtc),
-
-    // Backend'de henüz okunmamış mesaj takibi yok.
     unreadCount: 0,
-
     avatarUrl: null,
-  }));
+  };
 }
 
-// ----------------------------------------------------
-// MESSAGES - GET
-// ----------------------------------------------------
+function mapMessage(item) {
+  return {
+    id: item.id,
+    metaMessageId: item.metaMessageId,
+    direction: item.direction?.toLowerCase(),
+    type: item.type,
+    text: item.text,
+    status: item.deliveryStatus,
+    createdAt: normalizeUtc(item.sentAtUtc),
+  };
+}
 
-export async function getConversationMessages(conversation) {
-  if (conversation.platform === "whatsapp") {
-    const response = await apiClient.get(
-      `/whatsapp/conversations/${conversation.conversationId}/messages`,
-    );
+function buildParams(pageParam, limit) {
+  const params = { limit };
 
-    return response.data.map((item) => ({
-      id: item.id,
-      metaMessageId: item.metaMessageId,
-
-      direction: item.direction?.toLowerCase(),
-      type: item.type,
-      text: item.text,
-
-      status: item.deliveryStatus,
-      createdAt: normalizeUtc(item.sentAtUtc),
-    }));
+  if (pageParam) {
+    params.beforeAt = pageParam.beforeAt;
+    params.beforeId = pageParam.beforeId;
   }
 
-  // Instagram henüz entegre edilmedi.
-  return [];
+  return params;
 }
 
-// ----------------------------------------------------
-// MESSAGES - SEND
-// ----------------------------------------------------
+export async function getWhatsAppConversationsPage({
+  pageParam = null,
+  limit = 30,
+  signal,
+} = {}) {
+  const response = await apiClient.get("/whatsapp/conversations", {
+    params: buildParams(pageParam, limit),
+    signal,
+  });
+
+  const page = response.data;
+
+  return {
+    items: page.items.map(mapConversation),
+    hasMore: page.hasMore,
+    nextCursor: page.nextCursor,
+  };
+}
+
+export async function getConversationMessagesPage({
+  conversation,
+  pageParam = null,
+  limit = 30,
+  signal,
+}) {
+  if (!conversation || conversation.platform !== "whatsapp") {
+    return {
+      items: [],
+      hasMore: false,
+      nextCursor: null,
+    };
+  }
+
+  const response = await apiClient.get(
+    `/whatsapp/conversations/${conversation.conversationId}/messages`,
+    {
+      params: buildParams(pageParam, limit),
+      signal,
+    },
+  );
+
+  const page = response.data;
+
+  return {
+    items: page.items.map(mapMessage),
+    hasMore: page.hasMore,
+    nextCursor: page.nextCursor,
+  };
+}
 
 export async function sendConversationMessage(conversation, text) {
   if (conversation.platform !== "whatsapp") {
@@ -78,25 +106,8 @@ export async function sendConversationMessage(conversation, text) {
 
   const response = await apiClient.post(
     `/whatsapp/conversations/${conversation.conversationId}/messages`,
-    {
-      text,
-    },
+    { text },
   );
 
   return response.data;
-}
-
-// ----------------------------------------------------
-// UNIFIED INBOX
-// ----------------------------------------------------
-
-export async function getUnifiedConversations() {
-  const whatsapp = await getWhatsAppConversations();
-
-  // Instagram API hazır olduğunda buraya eklenecek.
-  const instagram = [];
-
-  return [...whatsapp, ...instagram].sort(
-    (a, b) => new Date(b.lastMessageAt || 0) - new Date(a.lastMessageAt || 0),
-  );
 }

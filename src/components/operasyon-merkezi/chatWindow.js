@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Send,
@@ -9,6 +9,8 @@ import {
   CheckCheck,
   Clock3,
   AlertCircle,
+  Loader2,
+  ChevronUp,
 } from "lucide-react";
 
 import { CustomerAvatar, PlatformIcon } from "./conversationList";
@@ -69,6 +71,7 @@ function MessageBubble({ message }) {
           <span className="text-[10px] text-slate-500">
             {formatTime(message.createdAt)}
           </span>
+
           {outbound && <MessageStatus status={message.status} />}
         </div>
       </div>
@@ -83,23 +86,134 @@ export default function ChatWindow({
   sending,
   onSend,
   onBack,
+  hasMore,
+  loadingMore,
+  onLoadMore,
 }) {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
-  const bottomRef = useRef(null);
+
+  const scrollRef = useRef(null);
+
+  // Eski mesaj yüklerken mevcut konumu koruyacağız.
+  const pendingRestoreRef = useRef(null);
+  const loadingOlderRef = useRef(false);
+
+  // Otomatik kaydırma için takip alanları.
   const previousConversationRef = useRef(null);
+  const previousLastMessageIdRef = useRef(null);
+  const nearBottomRef = useRef(true);
+
+  const draftConversationRef = useRef(null);
 
   useEffect(() => {
-    if (previousConversationRef.current !== conversation?.id) {
+    if (draftConversationRef.current !== conversation?.id) {
       setDraft("");
       setError("");
-      previousConversationRef.current = conversation?.id;
+      pendingRestoreRef.current = null;
+      loadingOlderRef.current = false;
+      nearBottomRef.current = true;
+      draftConversationRef.current = conversation?.id;
     }
   }, [conversation?.id]);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, conversation?.id]);
+  // DOM güncellendikten hemen sonra scroll'u düzelt.
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    const conversationId = conversation?.id;
+
+    if (!conversationId) {
+      previousConversationRef.current = null;
+      previousLastMessageIdRef.current = null;
+      return;
+    }
+
+    if (!element || loading || messages.length === 0) return;
+
+    const lastMessageId = messages[messages.length - 1]?.id;
+    const pending = pendingRestoreRef.current;
+
+    if (pending && pending.conversationId === conversationId) {
+      const heightDifference = element.scrollHeight - pending.scrollHeight;
+
+      element.scrollTop = pending.scrollTop + Math.max(0, heightDifference);
+
+      pendingRestoreRef.current = null;
+      previousConversationRef.current = conversationId;
+      previousLastMessageIdRef.current = lastMessageId;
+      return;
+    }
+
+    // Yeni konuşma açıldığında son mesaja git.
+    if (previousConversationRef.current !== conversationId) {
+      element.scrollTop = element.scrollHeight;
+      previousConversationRef.current = conversationId;
+      previousLastMessageIdRef.current = lastMessageId;
+      nearBottomRef.current = true;
+      return;
+    }
+
+    // Yeni mesaj geldiğinde sadece kullanıcı alttaysa kaydır.
+    if (
+      previousLastMessageIdRef.current !== lastMessageId &&
+      nearBottomRef.current
+    ) {
+      element.scrollTop = element.scrollHeight;
+    }
+
+    previousLastMessageIdRef.current = lastMessageId;
+  }, [messages, conversation?.id, loading]);
+
+  async function loadOlderMessages() {
+    const element = scrollRef.current;
+
+    if (
+      !element ||
+      !conversation ||
+      !hasMore ||
+      loadingMore ||
+      loadingOlderRef.current
+    ) {
+      return;
+    }
+
+    loadingOlderRef.current = true;
+
+    pendingRestoreRef.current = {
+      conversationId: conversation.id,
+      scrollHeight: element.scrollHeight,
+      scrollTop: element.scrollTop,
+    };
+
+    try {
+      await onLoadMore?.();
+    } catch (err) {
+      pendingRestoreRef.current = null;
+      setError(err.message || "Eski mesajlar yüklenemedi.");
+    } finally {
+      loadingOlderRef.current = false;
+    }
+  }
+
+  function handleScroll(event) {
+    const element = event.currentTarget;
+
+    const distanceToBottom =
+      element.scrollHeight - element.scrollTop - element.clientHeight;
+
+    nearBottomRef.current = distanceToBottom < 120;
+
+    // İçerik kaydırılabiliyorsa ve üst sınıra yaklaşıldıysa
+    // otomatik olarak eski mesajları getir.
+    if (
+      element.scrollTop < 100 &&
+      element.scrollHeight > element.clientHeight + 20 &&
+      hasMore &&
+      !loadingMore
+    ) {
+      loadOlderMessages();
+    }
+  }
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -111,6 +225,13 @@ export default function ChatWindow({
     try {
       await onSend(draft.trim());
       setDraft("");
+
+      // Kullanıcı mesaj gönderince en alta git.
+      nearBottomRef.current = true;
+      scrollRef.current?.scrollTo({
+        top: scrollRef.current.scrollHeight,
+        behavior: "smooth",
+      });
     } catch (err) {
       setError(err.message || "Mesaj gönderilemedi.");
     }
@@ -122,9 +243,11 @@ export default function ChatWindow({
         <div className="rounded-2xl bg-white p-5 shadow-sm">
           <MessageSquareText size={36} className="text-emerald-500" />
         </div>
+
         <h2 className="mt-4 text-lg font-semibold text-slate-800">
           Mesajlaşmaya başlayın
         </h2>
+
         <p className="mt-2 max-w-xs text-sm text-slate-500">
           Soldaki listeden bir müşteri seçerek konuşmayı görüntüleyin.
         </p>
@@ -134,7 +257,7 @@ export default function ChatWindow({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Konuşma başlığı */}
+      {/* Sohbet başlığı */}
       <header className="flex shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 py-3">
         <button
           type="button"
@@ -158,6 +281,7 @@ export default function ChatWindow({
 
           <div className="mt-0.5 flex items-center gap-1 text-xs text-slate-500">
             <PlatformIcon platform={conversation.platform} size={13} />
+
             <span>
               {conversation.platform === "whatsapp" ? "WhatsApp" : "Instagram"}
             </span>
@@ -166,21 +290,43 @@ export default function ChatWindow({
       </header>
 
       {/* Mesaj geçmişi */}
-      <div className="min-h-0 flex-1 overflow-y-auto bg-[#f5f6f8] px-4 py-5">
+      <div
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="min-h-0 flex-1 overflow-y-auto bg-[#f5f6f8] px-4 py-5"
+      >
         {loading && messages.length === 0 ? (
-          <p className="text-center text-sm text-slate-400">
-            Mesajlar yükleniyor...
-          </p>
+          <div className="flex justify-center py-10">
+            <Loader2 size={24} className="animate-spin text-emerald-500" />
+          </div>
         ) : messages.length === 0 ? (
           <p className="text-center text-sm text-slate-400">
             Bu konuşmada henüz mesaj yok.
           </p>
         ) : (
           <div className="mx-auto max-w-4xl space-y-3">
+            {hasMore && (
+              <button
+                type="button"
+                onClick={loadOlderMessages}
+                disabled={loadingMore}
+                className="mx-auto flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-50 disabled:opacity-60"
+              >
+                {loadingMore ? (
+                  <Loader2 size={15} className="animate-spin" />
+                ) : (
+                  <ChevronUp size={15} />
+                )}
+
+                {loadingMore
+                  ? "Eski mesajlar yükleniyor..."
+                  : "Daha eski mesajları yükle"}
+              </button>
+            )}
+
             {messages.map((message) => (
               <MessageBubble key={message.id} message={message} />
             ))}
-            <div ref={bottomRef} />
           </div>
         )}
       </div>
@@ -201,7 +347,11 @@ export default function ChatWindow({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();
               }
