@@ -20,7 +20,7 @@ import {
   startInstagramOAuth,
   disconnectInstagramAccount,
   getInstagramApiError,
-} from "@/app/services/instagramIntegration.service";
+} from "@/app/lib/instagramIntegration.service";
 
 const oauthMessages = {
   connected: {
