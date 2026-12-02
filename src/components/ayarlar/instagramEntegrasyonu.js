@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  Instagram,
   Plug,
   Link2,
   Unlink,
@@ -14,6 +13,7 @@ import {
   ExternalLink,
   Info,
 } from "lucide-react";
+import { FaInstagram } from "react-icons/fa";
 
 import {
   getInstagramAccounts,
@@ -206,7 +206,7 @@ export default function InstagramEntegrasyonu() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5 sm:p-6">
           <div className="flex items-center gap-3">
             <div className="rounded-xl bg-pink-50 p-3 text-pink-600">
-              <Instagram size={22} />
+              <FaInstagram size={22} />
             </div>
 
             <div>
@@ -262,7 +262,7 @@ export default function InstagramEntegrasyonu() {
                       <div className="flex flex-wrap items-center justify-between gap-4">
                         <div className="flex min-w-0 items-center gap-3">
                           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-pink-600">
-                            <Instagram size={23} />
+                            <FaInstagram size={23} />
                           </div>
 
                           <div className="min-w-0">
@@ -328,7 +328,7 @@ export default function InstagramEntegrasyonu() {
                 /* Bağlı hesap yok */
                 <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50 px-5 py-10 text-center">
                   <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white text-slate-400 shadow-sm">
-                    <Instagram size={30} />
+                    <FaInstagram size={30} />
                   </div>
 
                   <h3 className="mt-4 text-sm font-bold text-slate-900">
