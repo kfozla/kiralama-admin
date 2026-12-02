@@ -61,6 +61,12 @@ export default function CustomerDetails({ conversation }) {
         <h3 className="mt-4 break-words text-base font-bold text-slate-900">
           {conversation.customerName}
         </h3>
+        {conversation.platform === "instagram" &&
+          conversation.customerUsername && (
+            <p className="mt-1 text-sm text-slate-500">
+              @{conversation.customerUsername}
+            </p>
+          )}
 
         <div
           className={`mt-2 flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${

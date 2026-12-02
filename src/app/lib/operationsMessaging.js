@@ -8,18 +8,33 @@ function normalizeUtc(value) {
 
 function mapConversation(item, platform) {
   const isInstagram = platform === "instagram";
+
   const customerId = isInstagram ? item.customerInstagramId : item.customerWaId;
+
   return {
     id: `${platform}:${item.id}`,
     conversationId: item.id,
     platform,
-    customerName: item.customerName || customerId || "Bilinmeyen müşteri",
+
+    customerName:
+      item.customerName ||
+      (isInstagram ? item.customerUsername : null) ||
+      customerId ||
+      "Bilinmeyen müşteri",
+
+    // Instagram profil bilgileri
+    customerUsername: isInstagram ? item.customerUsername || null : null,
+
     customerId,
+
     accountId: isInstagram ? item.instagramAccountId : item.whatsAppAccountId,
+
     lastMessage: item.lastMessage || "",
     lastMessageAt: normalizeUtc(item.lastMessageAtUtc),
+
     unreadCount: 0,
-    avatarUrl: null,
+
+    avatarUrl: isInstagram ? item.customerProfilePictureUrl || null : null,
   };
 }
 
