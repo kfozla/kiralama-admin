@@ -12,6 +12,7 @@ import {
   CircleHelp,
   Landmark,
   PanelsTopLeft,
+  Plug,
 } from "lucide-react";
 
 import {
@@ -26,6 +27,7 @@ import SayfaIcerikleri from "@/components/ayarlar/sayfaIcerikleri";
 import SikcaSorulanSorular from "@/components/ayarlar/sikcaSorulanSorular";
 import BankaHesaplari from "@/components/ayarlar/bankaHesaplari";
 import AnasayfaYonetimi from "@/components/ayarlar/anasayfaYonetimi";
+import InstagramEntegrasyonu from "@/components/ayarlar/instagramEntegrasyonu";
 
 const tabs = [
   { id: "isletme", label: "İşletme", Icon: Building2 },
@@ -33,10 +35,19 @@ const tabs = [
   { id: "icerikler", label: "Sayfa İçerikleri", Icon: FileText },
   { id: "sss", label: "Sıkça Sorulan Sorular", Icon: CircleHelp },
   { id: "banka", label: "Banka Hesapları", Icon: Landmark },
+  { id: "entegrasyonlar", label: "Entegrasyonlar", Icon: Plug },
 ];
 
 export default function AyarlarPage() {
   const [tab, setTab] = useState("isletme");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+
+    if (params.get("tab") === "entegrasyonlar") {
+      setTab("entegrasyonlar");
+    }
+  }, []);
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -189,6 +200,7 @@ export default function AyarlarPage() {
       {tab === "sss" && <SikcaSorulanSorular />}
 
       {tab === "banka" && <BankaHesaplari />}
+      {tab === "entegrasyonlar" && <InstagramEntegrasyonu />}
     </div>
   );
 }
