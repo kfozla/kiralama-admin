@@ -1,33 +1,22 @@
 import * as signalR from "@microsoft/signalr";
-
 import { getAccessToken } from "@/app/lib/authToken";
 import { refreshAccessToken } from "@/app/lib/apiClient";
 
 function getHubUrl() {
   const baseUrl = process.env.NEXT_PUBLIC_SIGNALR_URL;
-
-  if (!baseUrl) {
-    throw new Error("NEXT_PUBLIC_SIGNALR_URL tanımlanmamış.");
-  }
-
+  if (!baseUrl) throw new Error("NEXT_PUBLIC_SIGNALR_URL tanımlanmamış.");
   return `${baseUrl.replace(/\/$/, "")}/hubs/operations`;
 }
 
 async function getSignalRToken() {
-  // Axios ile aynı token kaynağını kullan.
   const existingToken = getAccessToken();
-
-  if (existingToken) {
-    return existingToken;
-  }
-
-  // Sayfa yenilendiğinde token bellekte olmayabilir.
-  // Refresh cookie üzerinden yeni access token al.
+  if (existingToken) return existingToken;
   return await refreshAccessToken();
 }
 
 export function createOperationsConnection({
   onWhatsAppChanged,
+  onInstagramChanged,
   onReconnected,
   onStatusChanged,
 }) {
@@ -40,22 +29,14 @@ export function createOperationsConnection({
     .configureLogging(signalR.LogLevel.Warning)
     .build();
 
-  connection.on("WhatsAppChanged", () => {
-    onWhatsAppChanged?.();
-  });
+  connection.on("WhatsAppChanged", () => onWhatsAppChanged?.());
+  connection.on("InstagramChanged", () => onInstagramChanged?.());
 
-  connection.onreconnecting(() => {
-    onStatusChanged?.("reconnecting");
-  });
-
+  connection.onreconnecting(() => onStatusChanged?.("reconnecting"));
   connection.onreconnected(() => {
     onStatusChanged?.("connected");
     onReconnected?.();
   });
-
-  connection.onclose(() => {
-    onStatusChanged?.("disconnected");
-  });
-
+  connection.onclose(() => onStatusChanged?.("disconnected"));
   return connection;
 }

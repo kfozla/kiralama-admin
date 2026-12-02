@@ -2,23 +2,20 @@ import apiClient from "./apiClient";
 
 function normalizeUtc(value) {
   if (!value) return null;
-
-  if (/Z$|[+-]\d{2}:\d{2}$/.test(value)) {
-    return value;
-  }
-
+  if (/Z$|[+-]\d{2}:\d{2}$/.test(value)) return value;
   return `${value}Z`;
 }
 
-function mapConversation(item) {
+function mapConversation(item, platform) {
+  const isInstagram = platform === "instagram";
+  const customerId = isInstagram ? item.customerInstagramId : item.customerWaId;
   return {
-    id: `whatsapp:${item.id}`,
+    id: `${platform}:${item.id}`,
     conversationId: item.id,
-    platform: "whatsapp",
-    customerName:
-      item.customerName || item.customerWaId || "Bilinmeyen müşteri",
-    customerId: item.customerWaId,
-    accountId: item.whatsAppAccountId,
+    platform,
+    customerName: item.customerName || customerId || "Bilinmeyen müşteri",
+    customerId,
+    accountId: isInstagram ? item.instagramAccountId : item.whatsAppAccountId,
     lastMessage: item.lastMessage || "",
     lastMessageAt: normalizeUtc(item.lastMessageAtUtc),
     unreadCount: 0,
@@ -30,6 +27,7 @@ function mapMessage(item) {
   return {
     id: item.id,
     metaMessageId: item.metaMessageId,
+    echoMetaMessageId: item.echoMetaMessageId ?? null,
     direction: item.direction?.toLowerCase(),
     type: item.type,
     text: item.text,
@@ -40,32 +38,43 @@ function mapMessage(item) {
 
 function buildParams(pageParam, limit) {
   const params = { limit };
-
   if (pageParam) {
     params.beforeAt = pageParam.beforeAt;
     params.beforeId = pageParam.beforeId;
   }
-
   return params;
 }
 
-export async function getWhatsAppConversationsPage({
+export async function getPlatformConversationsPage({
+  platform,
   pageParam = null,
   limit = 30,
   signal,
-} = {}) {
-  const response = await apiClient.get("/whatsapp/conversations", {
+}) {
+  if (platform !== "whatsapp" && platform !== "instagram") {
+    throw new Error("Desteklenmeyen mesajlaşma platformu.");
+  }
+
+  const response = await apiClient.get(`/${platform}/conversations`, {
     params: buildParams(pageParam, limit),
     signal,
   });
 
   const page = response.data;
-
   return {
-    items: page.items.map(mapConversation),
-    hasMore: page.hasMore,
-    nextCursor: page.nextCursor,
+    items: (page.items ?? []).map((item) => mapConversation(item, platform)),
+    hasMore: !!page.hasMore,
+    nextCursor: page.nextCursor ?? null,
   };
+}
+
+// Eski kullanım yerleri bozulmasın.
+export async function getWhatsAppConversationsPage(args = {}) {
+  return getPlatformConversationsPage({ ...args, platform: "whatsapp" });
+}
+
+export async function getInstagramConversationsPage(args = {}) {
+  return getPlatformConversationsPage({ ...args, platform: "instagram" });
 }
 
 export async function getConversationMessagesPage({
@@ -74,40 +83,37 @@ export async function getConversationMessagesPage({
   limit = 30,
   signal,
 }) {
-  if (!conversation || conversation.platform !== "whatsapp") {
-    return {
-      items: [],
-      hasMore: false,
-      nextCursor: null,
-    };
+  if (
+    !conversation ||
+    !["whatsapp", "instagram"].includes(conversation.platform)
+  ) {
+    return { items: [], hasMore: false, nextCursor: null };
   }
 
   const response = await apiClient.get(
-    `/whatsapp/conversations/${conversation.conversationId}/messages`,
-    {
-      params: buildParams(pageParam, limit),
-      signal,
-    },
+    `/${conversation.platform}/conversations/${conversation.conversationId}/messages`,
+    { params: buildParams(pageParam, limit), signal },
   );
 
   const page = response.data;
-
   return {
-    items: page.items.map(mapMessage),
-    hasMore: page.hasMore,
-    nextCursor: page.nextCursor,
+    items: (page.items ?? []).map(mapMessage),
+    hasMore: !!page.hasMore,
+    nextCursor: page.nextCursor ?? null,
   };
 }
 
 export async function sendConversationMessage(conversation, text) {
-  if (conversation.platform !== "whatsapp") {
-    throw new Error("Instagram mesajlaşması henüz aktif değil.");
+  if (
+    !conversation ||
+    !["whatsapp", "instagram"].includes(conversation.platform)
+  ) {
+    throw new Error("Geçersiz konuşma platformu.");
   }
 
   const response = await apiClient.post(
-    `/whatsapp/conversations/${conversation.conversationId}/messages`,
+    `/${conversation.platform}/conversations/${conversation.conversationId}/messages`,
     { text },
   );
-
   return response.data;
 }

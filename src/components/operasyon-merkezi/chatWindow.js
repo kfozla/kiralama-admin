@@ -221,6 +221,13 @@ export default function ChatWindow({
     if (!draft.trim() || sending || !conversation) return;
 
     setError("");
+    if (
+      conversation.platform === "instagram" &&
+      new TextEncoder().encode(draft.trim()).length > 1000
+    ) {
+      setError("Instagram mesajı en fazla 1000 UTF-8 byte olabilir.");
+      return;
+    }
 
     try {
       await onSend(draft.trim());
@@ -358,7 +365,7 @@ export default function ChatWindow({
             }}
             placeholder="Mesajınızı yazın..."
             rows={2}
-            maxLength={4096}
+            maxLength={conversation.platform === "instagram" ? 1000 : 4096}
             disabled={sending}
             className="max-h-36 min-h-12 flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-800 outline-none focus:border-emerald-500 disabled:opacity-60"
           />

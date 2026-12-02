@@ -20,7 +20,6 @@ export function PlatformIcon({ platform, size = 15 }) {
 
 export function CustomerAvatar({ name, platform, avatarUrl, size = "md" }) {
   const dimensions = size === "lg" ? "h-14 w-14" : "h-11 w-11";
-
   const initials = (name || "?")
     .trim()
     .split(/\s+/)
@@ -43,7 +42,6 @@ export function CustomerAvatar({ name, platform, avatarUrl, size = "md" }) {
           initials
         )}
       </div>
-
       <div
         className={`absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-white text-white ${
           platform === "instagram" ? "bg-pink-600" : "bg-emerald-500"
@@ -57,10 +55,8 @@ export function CustomerAvatar({ name, platform, avatarUrl, size = "md" }) {
 
 function formatListTime(date) {
   if (!date) return "";
-
   const value = new Date(date);
   if (Number.isNaN(value.getTime())) return "";
-
   return value.toLocaleTimeString("tr-TR", {
     hour: "2-digit",
     minute: "2-digit",
@@ -72,25 +68,21 @@ export default function ConversationList({
   selectedId,
   onSelect,
   onRefresh,
+  filter = "all",
+  onFilterChange,
   loading,
   refreshing,
   hasMore,
   loadingMore,
   onLoadMore,
 }) {
-  const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
 
   const filtered = useMemo(() => {
     const query = search.trim().toLocaleLowerCase("tr-TR");
-
     return conversations.filter((item) => {
-      if (filter !== "all" && item.platform !== filter) {
-        return false;
-      }
-
+      if (filter !== "all" && item.platform !== filter) return false;
       if (!query) return true;
-
       return [item.customerName, item.customerId, item.lastMessage].some(
         (value) =>
           String(value || "")
@@ -102,15 +94,10 @@ export default function ConversationList({
 
   function handleScroll(event) {
     if (!hasMore || loadingMore || loading) return;
-
     const element = event.currentTarget;
-
     const distanceToBottom =
       element.scrollHeight - element.scrollTop - element.clientHeight;
-
-    if (distanceToBottom < 120) {
-      onLoadMore?.();
-    }
+    if (distanceToBottom < 120) onLoadMore?.();
   }
 
   return (
@@ -119,12 +106,10 @@ export default function ConversationList({
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-lg font-bold text-slate-900">Mesajlar</h2>
-
             <p className="mt-0.5 text-xs text-slate-500">
-              {conversations.length} konuşma yüklendi
+              {filtered.length} konuşma yüklendi
             </p>
           </div>
-
           <button
             type="button"
             onClick={onRefresh}
@@ -141,7 +126,6 @@ export default function ConversationList({
             size={17}
             className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
           />
-
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -155,7 +139,7 @@ export default function ConversationList({
             <button
               key={item.id}
               type="button"
-              onClick={() => setFilter(item.id)}
+              onClick={() => onFilterChange?.(item.id)}
               className={`flex-1 rounded-lg px-2 py-2 text-xs font-medium transition ${
                 filter === item.id
                   ? "bg-white text-slate-900 shadow-sm"
@@ -179,15 +163,13 @@ export default function ConversationList({
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center px-5 py-14 text-center">
             <Inbox size={28} className="text-slate-300" />
-
             <p className="mt-3 text-sm font-medium text-slate-600">
               Konuşma bulunamadı
             </p>
-
             <p className="mt-1 text-xs text-slate-400">
-              {filter === "instagram"
-                ? "Instagram entegrasyonu henüz aktif değil."
-                : "Yüklenen konuşmalarda eşleşme bulunamadı."}
+              {search
+                ? "Yüklenen konuşmalarda eşleşme bulunamadı."
+                : "Henüz bu platformda konuşma yok."}
             </p>
           </div>
         ) : (
@@ -205,23 +187,19 @@ export default function ConversationList({
                 platform={item.platform}
                 avatarUrl={item.avatarUrl}
               />
-
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate text-sm font-semibold text-slate-800">
                     {item.customerName}
                   </span>
-
                   <span className="shrink-0 text-[10px] text-slate-400">
                     {formatListTime(item.lastMessageAt)}
                   </span>
                 </div>
-
                 <div className="mt-1 flex items-center justify-between gap-2">
                   <p className="truncate text-xs text-slate-500">
                     {item.lastMessage || "Henüz metin mesajı yok"}
                   </p>
-
                   {item.unreadCount > 0 && (
                     <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-500 px-1 text-[10px] font-bold text-white">
                       {item.unreadCount}

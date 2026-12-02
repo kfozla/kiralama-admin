@@ -13,7 +13,7 @@ const nextConfig = {
   },
 
   async rewrites() {
-    const apiUrl = process.env.API_PROXY_TARGET || "https://api.goksoft.com";
+    const apiUrl = "https://api.goksoft.com";
 
     return [
       {
