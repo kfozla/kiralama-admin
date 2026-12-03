@@ -28,6 +28,7 @@ import SikcaSorulanSorular from "@/components/ayarlar/sikcaSorulanSorular";
 import BankaHesaplari from "@/components/ayarlar/bankaHesaplari";
 import AnasayfaYonetimi from "@/components/ayarlar/anasayfaYonetimi";
 import InstagramEntegrasyonu from "@/components/ayarlar/instagramEntegrasyonu";
+import WhatsAppEntegrasyonu from "@/components/ayarlar/whatsappEntegrasyonu";
 
 const tabs = [
   { id: "isletme", label: "İşletme", Icon: Building2 },
@@ -200,7 +201,12 @@ export default function AyarlarPage() {
       {tab === "sss" && <SikcaSorulanSorular />}
 
       {tab === "banka" && <BankaHesaplari />}
-      {tab === "entegrasyonlar" && <InstagramEntegrasyonu />}
+      {tab === "entegrasyonlar" && (
+        <div className="space-y-6">
+          <InstagramEntegrasyonu />
+          <WhatsAppEntegrasyonu />
+        </div>
+      )}
     </div>
   );
 }
