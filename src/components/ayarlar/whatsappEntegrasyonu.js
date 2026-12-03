@@ -22,12 +22,15 @@ import {
 } from "@/app/lib/whatsappIntegration.service";
 
 const SDK_VERSION = "v27.0";
+const STATE_MAX_AGE = 8 * 60 * 1000;
+const SIGNUP_TIMEOUT = 9 * 60 * 1000;
+const RESULT_TIMEOUT = 15000;
 
 let sdkPromise = null;
 
 function loadFacebookSDK() {
   if (typeof window === "undefined") {
-    return Promise.reject(new Error("Browser gerekli."));
+    return Promise.reject(new Error("Tarayıcı gerekli."));
   }
 
   if (window.FB) {
@@ -91,11 +94,36 @@ function validMetaOrigin(origin) {
   }
 }
 
+function getWabaId(data) {
+  const ids = data?.messaging_account_ids;
+
+  const firstId = Array.isArray(ids) ? ids[0] : null;
+
+  const candidate =
+    data?.waba_id ||
+    (typeof firstId === "object" ? firstId?.waba_id || firstId?.id : firstId) ||
+    null;
+
+  return candidate ? String(candidate) : null;
+}
+
+function getPhoneNumberId(data) {
+  const candidate =
+    data?.phone_number_id ||
+    data?.phoneNumberId ||
+    data?.phone_number?.id ||
+    null;
+
+  return candidate ? String(candidate) : null;
+}
+
 export default function WhatsAppEntegrasyonu() {
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
+
   const [sdkReady, setSdkReady] = useState(false);
   const [signupConfig, setSignupConfig] = useState(null);
+
   const [connecting, setConnecting] = useState(false);
   const [disconnectingId, setDisconnectingId] = useState(null);
 
@@ -103,7 +131,15 @@ export default function WhatsAppEntegrasyonu() {
   const [notice, setNotice] = useState("");
 
   const attemptRef = useRef(null);
-  const mountedRef = useRef(true);
+  const mountedRef = useRef(false);
+  const timerRef = useRef(null);
+
+  function clearAttemptTimer() {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }
 
   const loadAccounts = useCallback(async () => {
     setLoading(true);
@@ -169,21 +205,67 @@ export default function WhatsAppEntegrasyonu() {
 
     return () => {
       mountedRef.current = false;
+      clearAttemptTimer();
+      attemptRef.current = null;
     };
   }, [loadAccounts, prepareSignup]);
 
+  const resetAttempt = useCallback((attempt) => {
+    if (attemptRef.current !== attempt) return;
+
+    clearAttemptTimer();
+    attemptRef.current = null;
+
+    if (mountedRef.current) {
+      setConnecting(false);
+    }
+  }, []);
+
+  const failAttempt = useCallback(
+    (attempt, message) => {
+      if (attemptRef.current !== attempt) return;
+
+      if (mountedRef.current) {
+        setError(message);
+        setNotice("");
+      }
+
+      resetAttempt(attempt);
+
+      prepareSignup().catch((err) => {
+        if (mountedRef.current) {
+          setSdkReady(false);
+          setSignupConfig(null);
+          setError(getWhatsAppApiError(err));
+        }
+      });
+    },
+    [resetAttempt, prepareSignup],
+  );
+
   const finishAttempt = useCallback(
     async (attempt) => {
-      if (!attempt || attempt.completing) return;
+      if (!attempt || attemptRef.current !== attempt) {
+        return;
+      }
+
+      if (attempt.completing) return;
 
       if (!attempt.code || !attempt.wabaId || !attempt.phoneNumberId) {
         return;
       }
 
       attempt.completing = true;
+      clearAttemptTimer();
+
+      console.info("[WhatsApp OAuth] Completing signup", {
+        hasCode: true,
+        hasWabaId: true,
+        hasPhoneNumberId: true,
+      });
 
       try {
-        await completeWhatsAppOAuth({
+        const result = await completeWhatsAppOAuth({
           state: attempt.state,
           code: attempt.code,
           wabaId: attempt.wabaId,
@@ -192,37 +274,36 @@ export default function WhatsAppEntegrasyonu() {
 
         if (!mountedRef.current) return;
 
-        setNotice(
-          "WhatsApp hesabı kaydedildi. Telefon numarasının Cloud API kayıt durumunu ayrıca doğrulayın.",
-        );
+        if (result?.connected !== true) {
+          throw new Error("Backend WhatsApp bağlantısını doğrulamadı.");
+        }
 
         setError("");
+        setNotice(
+          "WhatsApp hesabı başarıyla kaydedildi. Telefon numarasının Cloud API kayıt durumunu ayrıca doğrulayın.",
+        );
+
         await loadAccounts();
       } catch (err) {
         if (mountedRef.current) {
           setError(getWhatsAppApiError(err));
         }
       } finally {
-        if (attemptRef.current === attempt) {
-          attemptRef.current = null;
-        }
+        resetAttempt(attempt);
 
-        if (mountedRef.current) {
-          setConnecting(false);
-        }
-
-        // Sonraki baglama islemi icin yeni state.
-        prepareSignup().catch(() => {
+        prepareSignup().catch((err) => {
           if (mountedRef.current) {
-            setSignupConfig(null);
             setSdkReady(false);
+            setSignupConfig(null);
+            setError(getWhatsAppApiError(err));
           }
         });
       }
     },
-    [loadAccounts, prepareSignup],
+    [loadAccounts, prepareSignup, resetAttempt],
   );
 
+  // Meta Embedded Signup session bilgileri
   useEffect(() => {
     function handleMetaMessage(event) {
       if (!validMetaOrigin(event.origin)) return;
@@ -241,33 +322,48 @@ export default function WhatsAppEntegrasyonu() {
       }
 
       const attempt = attemptRef.current;
-
       if (!attempt) return;
 
-      if (payload.event === "FINISH") {
-        const wabaId = payload.data?.waba_id;
-        const phoneNumberId = payload.data?.phone_number_id;
+      const eventName = payload.event;
+      const data = payload.data || {};
+
+      const wabaId = getWabaId(data);
+      const phoneNumberId = getPhoneNumberId(data);
+
+      // Hassas degerleri konsola yazmiyoruz.
+      console.info("[WA Signup]", {
+        event: eventName,
+        hasWabaId: Boolean(wabaId),
+        hasPhoneNumberId: Boolean(phoneNumberId),
+        hasMessagingAccountIds: Boolean(data.messaging_account_ids),
+      });
+
+      if (
+        eventName === "FINISH" ||
+        eventName === "FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING"
+      ) {
+        attempt.wabaId = wabaId;
+        attempt.phoneNumberId = phoneNumberId;
 
         if (!wabaId || !phoneNumberId) {
-          setError("Meta, WhatsApp hesap bilgilerini eksik gönderdi.");
-          setConnecting(false);
-          attemptRef.current = null;
+          failAttempt(
+            attempt,
+            "Meta yetkilendirmeyi tamamladı ancak WABA veya telefon numarası ID bilgisi eksik geldi.",
+          );
           return;
         }
 
-        attempt.wabaId = String(wabaId);
-        attempt.phoneNumberId = String(phoneNumberId);
-
         finishAttempt(attempt);
-      } else if (payload.event === "CANCEL" || payload.event === "ERROR") {
-        setError(
-          payload.event === "CANCEL"
-            ? "WhatsApp bağlantı işlemi iptal edildi."
-            : "Meta hesap bağlama işlemi hata verdi.",
-        );
+        return;
+      }
 
-        setConnecting(false);
-        attemptRef.current = null;
+      if (eventName === "CANCEL" || eventName === "ERROR") {
+        failAttempt(
+          attempt,
+          eventName === "CANCEL"
+            ? "WhatsApp bağlantı işlemi iptal edildi."
+            : "Meta WhatsApp bağlantısı sırasında hata verdi.",
+        );
       }
     }
 
@@ -276,23 +372,40 @@ export default function WhatsAppEntegrasyonu() {
     return () => {
       window.removeEventListener("message", handleMetaMessage);
     };
-  }, [finishAttempt]);
+  }, [finishAttempt, failAttempt]);
 
   function connectWhatsApp() {
     if (connecting || !sdkReady || !signupConfig) {
       return;
     }
 
-    // State 10 dakika gecerli.
-    // Guvenli tarafta kalmak icin 8 dakika kullaniyoruz.
-    if (Date.now() - signupConfig.preparedAt > 8 * 60 * 1000) {
-      setError("Bağlantı oturumu eskidi. Önce bağlantı ayarlarını yenileyin.");
+    setError("");
+    setNotice("");
+
+    if (window.location.protocol !== "https:") {
+      setError(
+        "WhatsApp bağlantısı için HTTPS gerekiyor. Canlı panelden deneyin.",
+      );
       return;
     }
 
-    setError("");
-    setNotice("");
-    setConnecting(true);
+    if (Date.now() - signupConfig.preparedAt > STATE_MAX_AGE) {
+      setError("Bağlantı oturumu eskidi. Yenile butonuna basın.");
+
+      setSdkReady(false);
+      setSignupConfig(null);
+
+      prepareSignup().catch((err) => {
+        setError(getWhatsAppApiError(err));
+      });
+
+      return;
+    }
+
+    if (!window.FB) {
+      setError("Meta SDK henüz hazır değil.");
+      return;
+    }
 
     const attempt = {
       state: signupConfig.state,
@@ -303,63 +416,101 @@ export default function WhatsAppEntegrasyonu() {
     };
 
     attemptRef.current = attempt;
-    setSignupConfig(null);
+
+    setConnecting(true);
     setSdkReady(false);
+    setSignupConfig(null);
 
-    // Bu cagrinin dogrudan click handler icinde
-    // olmasi popup engelleyicileri icin onemli.
-    window.FB.login(
-      (response) => {
-        if (attemptRef.current !== attempt) {
-          return;
-        }
+    // Popup aciksa maksimum 9 dakika bekle.
+    timerRef.current = setTimeout(() => {
+      if (attemptRef.current === attempt) {
+        failAttempt(
+          attempt,
+          "WhatsApp bağlantısı tamamlanamadı veya zaman aşımına uğradı.",
+        );
+      }
+    }, SIGNUP_TIMEOUT);
 
-        const code = response?.authResponse?.code;
+    try {
+      // Dogrudan kullanici tiklamasinda cagrilir.
+      window.FB.login(
+        (response) => {
+          if (attemptRef.current !== attempt) return;
 
-        if (!code) {
-          setError(
-            "Meta yetkilendirme kodu alınamadı veya işlem iptal edildi.",
-          );
-          setConnecting(false);
-          attemptRef.current = null;
+          const code = response?.authResponse?.code;
 
-          prepareSignup().catch(() => {});
-          return;
-        }
+          console.info("[WA OAuth]", {
+            hasCode: Boolean(code),
+            status: response?.status || "unknown",
+          });
 
-        attempt.code = code;
-        finishAttempt(attempt);
-      },
-      {
-        config_id: signupConfig.configId,
-        response_type: "code",
-        override_default_response_type: true,
-        extras: {
-          setup: {},
-          sessionInfoVersion: "3",
+          if (!code) {
+            failAttempt(
+              attempt,
+              "Meta yetkilendirme kodu alınamadı. İşlem iptal edilmiş veya Meta tarafından engellenmiş olabilir.",
+            );
+            return;
+          }
+
+          attempt.code = code;
+
+          // Code varsa ama FINISH gelmediyse
+          // sonsuz beklemeyi engelle.
+          if (!attempt.wabaId || !attempt.phoneNumberId) {
+            clearAttemptTimer();
+
+            timerRef.current = setTimeout(() => {
+              if (attemptRef.current === attempt && !attempt.completing) {
+                failAttempt(
+                  attempt,
+                  "Meta yetkilendirme kodunu gönderdi ancak WhatsApp hesap bilgileri gelmedi.",
+                );
+              }
+            }, RESULT_TIMEOUT);
+          }
+
+          finishAttempt(attempt);
         },
-      },
-    );
+        {
+          config_id: signupConfig.configId,
+          response_type: "code",
+          override_default_response_type: true,
+          extras: {
+            setup: {},
+          },
+        },
+      );
+    } catch (err) {
+      failAttempt(
+        attempt,
+        err?.message || "WhatsApp bağlantısı başlatılamadı.",
+      );
+    }
   }
 
   async function refresh() {
+    if (connecting || disconnectingId !== null) {
+      return;
+    }
+
     setError("");
     setNotice("");
-
-    await loadAccounts();
+    setSdkReady(false);
 
     try {
-      await prepareSignup();
+      await Promise.all([loadAccounts(), prepareSignup()]);
     } catch (err) {
       setError(getWhatsAppApiError(err));
     }
   }
 
   async function disconnect(account) {
-    if (disconnectingId !== null || connecting) return;
+    if (disconnectingId !== null || connecting) {
+      return;
+    }
 
     const confirmed = window.confirm(
-      `${account.displayPhoneNumber || account.phoneNumberId} numarasının bağlantısını kesmek istiyor musunuz?\n\nMesaj geçmişi korunacak ancak bu panelden WhatsApp mesajlaşması duracak.`,
+      `${account.displayPhoneNumber || account.phoneNumberId} numarasının bağlantısını kesmek istiyor musunuz?\n\nMesaj geçmişiniz korunacak ancak panelden WhatsApp mesajlaşması duracak.`,
     );
 
     if (!confirmed) return;
@@ -388,6 +539,7 @@ export default function WhatsAppEntegrasyonu() {
   return (
     <div className="space-y-6">
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        {/* Baslik */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5 sm:p-6">
           <div className="flex items-center gap-3">
             <div className="rounded-xl bg-green-50 p-3 text-green-600">
@@ -427,13 +579,14 @@ export default function WhatsAppEntegrasyonu() {
         </div>
 
         <div className="space-y-5 p-5 sm:p-6">
+          {/* Hatalar */}
           {error && (
             <div
               role="alert"
               className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
             >
               <AlertCircle size={18} className="mt-0.5 shrink-0" />
-              <p>{error}</p>
+              <p className="flex-1">{error}</p>
             </div>
           )}
 
@@ -443,13 +596,15 @@ export default function WhatsAppEntegrasyonu() {
               className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
             >
               <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
-              <p>{notice}</p>
+              <p className="flex-1">{notice}</p>
             </div>
           )}
 
+          {/* Hesaplar */}
           {loading ? (
             <div className="flex min-h-[180px] flex-col items-center justify-center gap-3">
               <Loader2 size={30} className="animate-spin text-blue-600" />
+
               <p className="text-sm text-slate-500">
                 WhatsApp hesapları yükleniyor...
               </p>
@@ -503,6 +658,7 @@ export default function WhatsAppEntegrasyonu() {
                       <p className="text-xs text-slate-500">
                         Telefon Numarası ID
                       </p>
+
                       <p className="mt-1 break-all text-xs font-medium text-slate-700">
                         {account.phoneNumberId}
                       </p>
@@ -510,6 +666,7 @@ export default function WhatsAppEntegrasyonu() {
 
                     <div>
                       <p className="text-xs text-slate-500">WABA ID</p>
+
                       <p className="mt-1 break-all text-xs font-medium text-slate-700">
                         {account.wabaId || "—"}
                       </p>
@@ -517,6 +674,7 @@ export default function WhatsAppEntegrasyonu() {
 
                     <div>
                       <p className="text-xs text-slate-500">Son bağlantı</p>
+
                       <p className="mt-1 text-xs font-medium text-slate-700">
                         {formatDate(account.tokenUpdatedAt)}
                       </p>
@@ -524,6 +682,7 @@ export default function WhatsAppEntegrasyonu() {
 
                     <div>
                       <p className="text-xs text-slate-500">Bağlantı türü</p>
+
                       <p className="mt-1 text-xs font-medium text-slate-700">
                         Meta Embedded Signup
                       </p>
@@ -549,6 +708,7 @@ export default function WhatsAppEntegrasyonu() {
             </div>
           )}
 
+          {/* Baglanti islemleri */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
             <p className="max-w-md text-xs leading-5 text-slate-500">
               Meta hesabınız üzerinden işletmenizi ve WhatsApp Business
@@ -560,7 +720,7 @@ export default function WhatsAppEntegrasyonu() {
                 type="button"
                 onClick={refresh}
                 disabled={isBusy || loading}
-                title="Bağlantı ayarlarını ve hesapları yenile"
+                title="Bağlantı ayarlarını yenile"
                 className="inline-flex h-11 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
               >
                 <RefreshCw size={17} />
@@ -572,7 +732,7 @@ export default function WhatsAppEntegrasyonu() {
                 disabled={isBusy || !sdkReady || !signupConfig}
                 className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:opacity-50"
               >
-                {connecting || !sdkReady ? (
+                {connecting ? (
                   <Loader2 size={17} className="animate-spin" />
                 ) : connectedAccounts.length > 0 ? (
                   <RefreshCw size={17} />
@@ -593,6 +753,7 @@ export default function WhatsAppEntegrasyonu() {
         </div>
       </section>
 
+      {/* Guvenlik */}
       <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-4">
         <ShieldCheck size={19} className="mt-0.5 shrink-0 text-slate-500" />
 
@@ -603,11 +764,11 @@ export default function WhatsAppEntegrasyonu() {
 
           <p className="mt-1 text-xs leading-5 text-slate-500">
             WhatsApp hesabınız Meta üzerinden bağlanır. Şifreniz panelimizde
-            saklanmaz. Access token sunucuda şifrelenerek tutulur.
+            saklanmaz. Erişim belirteci sunucuda şifrelenerek korunur.
           </p>
 
           <p className="mt-2 text-xs leading-5 text-slate-500">
-            Panelden bağlantıyı kesmek Meta tarafındaki uygulama yetkisini
+            Bağlantıyı panelden kesmek, Meta tarafındaki uygulama yetkisini
             otomatik iptal etmez.
           </p>
 
