@@ -28,32 +28,40 @@ const RESULT_TIMEOUT = 15000;
 
 let sdkPromise = null;
 
-function loadFacebookSDK() {
-  if (typeof window === "undefined") {
-    return Promise.reject(new Error("Tarayıcı gerekli."));
-  }
-
-  if (window.FB) {
-    return Promise.resolve(window.FB);
-  }
-
+function loadFacebookSDK(appId) {
   if (sdkPromise) return sdkPromise;
 
   sdkPromise = new Promise((resolve, reject) => {
-    const script = document.createElement("script");
+    if (!appId) {
+      reject(new Error("Meta App ID eksik."));
+      return;
+    }
 
+    window.fbAsyncInit = function () {
+      try {
+        window.FB.init({
+          appId: String(appId),
+          cookie: true,
+          xfbml: false,
+          version: "v27.0",
+        });
+
+        resolve(window.FB);
+      } catch (error) {
+        reject(error);
+      }
+    };
+
+    if (window.FB) {
+      window.fbAsyncInit();
+      return;
+    }
+
+    const script = document.createElement("script");
     script.src = "https://connect.facebook.net/en_US/sdk.js";
     script.async = true;
     script.crossOrigin = "anonymous";
-
-    script.onload = () => {
-      if (window.FB) resolve(window.FB);
-      else reject(new Error("Meta SDK yüklenemedi."));
-    };
-
-    script.onerror = () => {
-      reject(new Error("Meta SDK indirilemedi."));
-    };
+    script.onerror = () => reject(new Error("Meta SDK yüklenemedi."));
 
     document.body.appendChild(script);
   }).catch((error) => {
@@ -162,21 +170,13 @@ export default function WhatsAppEntegrasyonu() {
   }, []);
 
   const prepareSignup = useCallback(async () => {
-    const [FB, config] = await Promise.all([
-      loadFacebookSDK(),
-      startWhatsAppOAuth(),
-    ]);
+    const config = await startWhatsAppOAuth();
 
     if (!config?.state || !config?.appId || !config?.configId) {
       throw new Error("WhatsApp OAuth ayarları eksik.");
     }
 
-    FB.init({
-      appId: config.appId,
-      cookie: true,
-      xfbml: false,
-      version: SDK_VERSION,
-    });
+    await loadFacebookSDK(config.appId);
 
     const prepared = {
       ...config,
