@@ -88,15 +88,17 @@ export default function AuthGuard({ children }) {
     );
   }
 
+  if (checking || !authenticated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <Loader2 size={30} className="animate-spin text-blue-600" />
+      </div>
+    );
+  }
+
   return (
     <AuthContext.Provider value={{ user, authenticated, checking }}>
       {children}
-
-      {!isLoginPage && (checking || !authenticated) && (
-        <div className="fixed inset-0 z-[100] flex min-h-screen items-center justify-center bg-slate-50">
-          <Loader2 size={30} className="animate-spin text-blue-600" />
-        </div>
-      )}
     </AuthContext.Provider>
   );
 }
