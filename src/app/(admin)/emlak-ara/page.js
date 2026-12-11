@@ -7,6 +7,7 @@ import Link from "next/link";
 import {
   AlertCircle,
   Bath,
+  CalendarRange,
   BedDouble,
   Check,
   CheckSquare2,
@@ -60,6 +61,8 @@ const createInitialFilters = () => ({
   ozellikIds: [],
 
   havuzKorunakTipi: "",
+
+  kisaKonaklamaGeceleri: [],
 });
 
 const HAVUZ_KORUNAK_TIPLERI = [
@@ -93,7 +96,31 @@ function normalizeEmlak(item) {
     banyoSayisi: item.banyoSayisi ?? item.banyoSayısı ?? 0,
 
     kapakFotografUrl: item.kapakFotografUrl ?? null,
+
+    bosluklar: Array.isArray(item.bosluklar)
+      ? item.bosluklar.map((bosluk) => ({
+          giris: bosluk.giris,
+          cikis: bosluk.cikis,
+          geceSayisi: Number(bosluk.geceSayisi ?? 0),
+          normalMinimumGece: Number(bosluk.normalMinimumGece ?? 0),
+          minimumSureAltinda: Boolean(bosluk.minimumSureAltinda),
+        }))
+      : [],
   };
+}
+
+function formatDateTr(value) {
+  if (!value || typeof value !== "string") return "-";
+  const parts = value.slice(0, 10).split("-");
+  if (parts.length !== 3) return value;
+  const [year, month, day] = parts;
+  return `${day}.${month}.${year}`;
+}
+
+function daysBetween(start, end) {
+  const startMs = Date.parse(`${start}T00:00:00Z`);
+  const endMs = Date.parse(`${end}T00:00:00Z`);
+  return Math.round((endMs - startMs) / 86400000);
 }
 
 function getImageUrl(path) {
@@ -184,6 +211,10 @@ function buildQuery(filters) {
 
   if (filters.ozellikIds.length) {
     result.ozellikIds = filters.ozellikIds;
+  }
+
+  if (filters.kisaKonaklamaGeceleri.length) {
+    result.kisaKonaklamaGeceleri = filters.kisaKonaklamaGeceleri;
   }
 
   return result;
@@ -744,6 +775,12 @@ export default function EmlakAraPage() {
 
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
+  const gapSearchActive = appliedFilters.kisaKonaklamaGeceleri.length > 0;
+  const totalGapsOnPage = emlaklar.reduce(
+    (sum, emlak) => sum + emlak.bosluklar.length,
+    0,
+  );
+
   const visibleEmlaklar = emlaklar;
 
   const visibleIds = visibleEmlaklar.map((e) => e.id);
@@ -758,6 +795,18 @@ export default function EmlakAraPage() {
       [key]: value,
     }));
   }, []);
+
+  const toggleShortStay = (nights) => {
+    setFilters((previous) => {
+      const selected = previous.kisaKonaklamaGeceleri;
+      return {
+        ...previous,
+        kisaKonaklamaGeceleri: selected.includes(nights)
+          ? selected.filter((night) => night !== nights)
+          : [...selected, nights].sort((a, b) => a - b),
+      };
+    });
+  };
 
   const toggleFeature = (id) => {
     setFilters((previous) => ({
@@ -792,6 +841,24 @@ export default function EmlakAraPage() {
       return;
     }
 
+    if (
+      filters.kisaKonaklamaGeceleri.length &&
+      (!filters.giris || !filters.cikis)
+    ) {
+      setError(
+        "Kısa konaklama boşluğu aramak için başlangıç ve bitiş tarihlerini seçin.",
+      );
+      return;
+    }
+
+    if (
+      filters.kisaKonaklamaGeceleri.length &&
+      daysBetween(filters.giris, filters.cikis) > 366
+    ) {
+      setError("Boşluk araması en fazla 366 günlük olabilir.");
+      return;
+    }
+
     setError("");
 
     setPage(1);
@@ -804,6 +871,7 @@ export default function EmlakAraPage() {
       ...filters,
 
       ozellikIds: [...filters.ozellikIds],
+      kisaKonaklamaGeceleri: [...filters.kisaKonaklamaGeceleri],
     });
 
     setReloadKey((value) => value + 1);
@@ -870,9 +938,9 @@ export default function EmlakAraPage() {
       const response = await createEmlakPaylasim({
         baslik: "Size Özel Villa Önerileri",
 
-        girisTarihi: appliedFilters.giris || null,
+        girisTarihi: gapSearchActive ? null : appliedFilters.giris || null,
 
-        cikisTarihi: appliedFilters.cikis || null,
+        cikisTarihi: gapSearchActive ? null : appliedFilters.cikis || null,
 
         emlakIds: selectedIds,
       });
@@ -1057,6 +1125,65 @@ export default function EmlakAraPage() {
             Seçilen özelliklerin tümüne sahip emlaklar bulunur.
           </p>
 
+          {/* Kısa süreli konaklama / Boşluk Avcısı */}
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                  <CalendarRange size={20} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Kısa Süreli Konaklama · Boşluk Avcısı
+                  </h3>
+                  <p className="mt-1 text-xs leading-5 text-slate-600">
+                    Seçilen tarih aralığında iki rezervasyon arasında kalan tam
+                    2, 3 veya 4 gecelik boşlukları bul.
+                  </p>
+                </div>
+              </div>
+              {filters.kisaKonaklamaGeceleri.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => changeFilter("kisaKonaklamaGeceleri", [])}
+                  className="text-xs font-semibold text-amber-800 underline underline-offset-2 hover:text-amber-900"
+                >
+                  Gece seçimini temizle
+                </button>
+              )}
+            </div>
+            <div
+              className="mt-4 flex flex-wrap gap-2"
+              role="group"
+              aria-label="Kısa konaklama gece sayısı"
+            >
+              {[2, 3, 4].map((nights) => {
+                const active = filters.kisaKonaklamaGeceleri.includes(nights);
+                return (
+                  <button
+                    key={nights}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleShortStay(nights)}
+                    className={`inline-flex h-10 min-w-28 items-center justify-center gap-2 rounded-xl border px-4 text-sm font-semibold transition ${
+                      active
+                        ? "border-amber-600 bg-amber-600 text-white shadow-sm"
+                        : "border-amber-200 bg-white text-slate-700 hover:border-amber-400 hover:bg-amber-50"
+                    }`}
+                  >
+                    {active && <Check size={15} />}
+                    {nights} gece
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-3 text-xs leading-5 text-slate-500">
+              Hiçbiri seçili değilse normal müsaitlik araması yapılır. Kısa
+              konaklama modunda tarih alanları arama dönemidir, minimum
+              konaklama kuralı kaldırılmaz ve rezervasyon oluşturulmaz.
+            </p>
+          </div>
+
           {optionsError && (
             <p className="text-xs text-amber-700">{optionsError}</p>
           )}
@@ -1105,7 +1232,11 @@ export default function EmlakAraPage() {
               </h2>
 
               <p className="mt-1 text-xs text-slate-500">
-                {loading ? "Yükleniyor..." : `${totalCount} emlak bulundu`}
+                {loading
+                  ? "Yükleniyor..."
+                  : gapSearchActive
+                    ? `${totalCount} uygun emlak · bu sayfada ${totalGapsOnPage} boşluk`
+                    : `${totalCount} emlak bulundu`}
               </p>
             </div>
           </div>
@@ -1182,6 +1313,12 @@ export default function EmlakAraPage() {
                     <th className="px-4 py-4">Yatak Odası</th>
 
                     <th className="px-4 py-4">Banyo</th>
+
+                    {gapSearchActive && (
+                      <th className="min-w-[260px] px-4 py-4">
+                        Bulunan Boşluklar
+                      </th>
+                    )}
 
                     <th className="px-4 py-4 text-right">Detay</th>
                   </tr>
@@ -1303,6 +1440,35 @@ export default function EmlakAraPage() {
                           </span>
                         </td>
 
+                        {gapSearchActive && (
+                          <td className="px-4 py-4">
+                            <div className="flex min-w-[240px] flex-col gap-2">
+                              {emlak.bosluklar.map((gap, index) => (
+                                <div
+                                  key={`${gap.giris}-${gap.cikis}-${index}`}
+                                  className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2"
+                                >
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs font-bold text-amber-900">
+                                      {formatDateTr(gap.giris)} –{" "}
+                                      {formatDateTr(gap.cikis)}
+                                    </span>
+                                    <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                                      {gap.geceSayisi} gece
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 text-[11px] text-amber-800">
+                                    Normal minimum: {gap.normalMinimumGece} gece
+                                    {gap.minimumSureAltinda
+                                      ? " · İstisna gerekli"
+                                      : ""}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        )}
+
                         {/* DETAILS */}
 
                         <td className="px-4 py-4 text-right">
@@ -1330,7 +1496,9 @@ export default function EmlakAraPage() {
                   </p>
 
                   <p className="mt-2 text-xs text-slate-500">
-                    Filtrelerinizi değiştirip tekrar arayabilirsiniz.
+                    {gapSearchActive
+                      ? "Bu tarihlerde seçilen gece uzunluğunda rezervasyon arası boşluk bulunamadı."
+                      : "Filtrelerinizi değiştirip tekrar arayabilirsiniz."}
                   </p>
                 </div>
               )}
@@ -1485,7 +1653,9 @@ export default function EmlakAraPage() {
             </p>
 
             <p className="text-xs text-slate-500">
-              Seçimler sayfalar arasında korunur.
+              {gapSearchActive
+                ? "Boşluk tarihli teklif bağlantısını sonraki aşamada ekleyeceğiz."
+                : "Seçimler sayfalar arasında korunur."}
             </p>
           </div>
         </div>
