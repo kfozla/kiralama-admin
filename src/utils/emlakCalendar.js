@@ -168,7 +168,7 @@ export function normalizePriceRanges(prices) {
       return {
         id: item.id,
         start,
-        end,
+        end: addDays(end, 1), // API'den gelen bitiş tarihi dahil, takvimde hariç
         price,
         raw: item,
       };
