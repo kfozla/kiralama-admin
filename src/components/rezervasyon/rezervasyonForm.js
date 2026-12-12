@@ -14,6 +14,8 @@ import {
   Save,
   Loader2,
   AlertCircle,
+  AlertTriangle,
+  X,
   CheckCircle2,
   Info,
 } from "lucide-react";
@@ -71,6 +73,7 @@ export default function rezervasyonForm() {
   const [loadingTakvim, setLoadingTakvim] = useState(false);
   const [takvimLoaded, setTakvimLoaded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [showMinimumConfirm, setShowMinimumConfirm] = useState(false);
   const [error, setError] = useState("");
   const today = todayISO();
   const update = (key, value) => {
@@ -79,6 +82,7 @@ export default function rezervasyonForm() {
       [key]: value,
     }));
     setError("");
+    setShowMinimumConfirm(false);
   };
   // Bütün emlakları çekmek yerine sadece seçilen emlağın detayını al.
   // Kapasite kontrolü ve fiyat özetindeki villa adı için gerekli.
@@ -225,8 +229,11 @@ export default function rezervasyonForm() {
     !form.cikisTarihi ||
     form.girisTarihi < today ||
     nights <= 0;
+  const minimumAltinda = Boolean(
+    currentVilla && nights > 0 && !minimumKonaklamaUygun,
+  );
+  // Minimum gece eksikliği tek başına kaydetmeyi engellemez; ikinci onay açılır.
   const canSave =
-    minimumKonaklamaUygun &&
     !saving &&
     !loadingEmlak &&
     !loadingTakvim &&
@@ -242,9 +249,14 @@ export default function rezervasyonForm() {
     form.musteriAd.trim() &&
     form.musteriSoyad.trim() &&
     form.telefon.trim();
-  async function handleSubmit(event) {
-    event.preventDefault();
-    if (!canSave) return;
+  async function submitReservation(minimumSureIstisnasiOnaylandi = false) {
+    if (!canSave || saving) return;
+    // Onay verilmediyse kısa rezervasyonu doğrudan API'ye yollama.
+    if (minimumAltinda && !minimumSureIstisnasiOnaylandi) {
+      setShowMinimumConfirm(true);
+      return;
+    }
+
     setSaving(true);
     setError("");
     try {
@@ -257,15 +269,53 @@ export default function rezervasyonForm() {
         musteriSoyad: form.musteriSoyad.trim(),
         telefon: form.telefon.trim(),
         email: form.email.trim() || null,
+        minimumSureIstisnasiOnaylandi: Boolean(
+          minimumAltinda && minimumSureIstisnasiOnaylandi,
+        ),
       });
+      setShowMinimumConfirm(false);
       router.push("/rezervasyonlar");
       router.refresh();
     } catch (err) {
+      setShowMinimumConfirm(false);
       setError(takvimApiError(err));
     } finally {
       setSaving(false);
     }
   }
+
+  function handleSubmit(event) {
+    event.preventDefault();
+    if (!canSave) return;
+    if (minimumAltinda) {
+      setShowMinimumConfirm(true);
+      return;
+    }
+    void submitReservation(false);
+  }
+
+  // Uyarı açıkken temel rezervasyon verileri değişirse eski onayı kapat.
+  useEffect(() => {
+    setShowMinimumConfirm(false);
+  }, [
+    selectedEmlakId,
+    form.girisTarihi,
+    form.cikisTarihi,
+    form.kisiSayisi,
+    form.musteriAd,
+    form.musteriSoyad,
+    form.telefon,
+    form.email,
+  ]);
+
+  useEffect(() => {
+    if (!showMinimumConfirm) return;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape" && !saving) setShowMinimumConfirm(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showMinimumConfirm, saving]);
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -415,10 +465,15 @@ export default function rezervasyonForm() {
           )}
 
           {currentVilla && nights > 0 && !minimumKonaklamaUygun && (
-            <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              Bu emlak için minimum konaklama süresi {minimumKonaklama} gecedir.
-              Seçtiğiniz süre {nights} gece.
-            </p>
+            <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+              <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+              <p>
+                Bu emlak için minimum konaklama süresi{" "}
+                <strong>{minimumKonaklama} gece</strong>. Seçtiğiniz konaklama{" "}
+                <strong>{nights} gece</strong>. Rezervasyonu oluştururken ek
+                onay vermeniz istenecek.
+              </p>
+            </div>
           )}
         </div>
       </section>
@@ -647,6 +702,99 @@ export default function rezervasyonForm() {
           {saving ? "Kaydediliyor..." : "Rezervasyon Oluştur"}
         </button>
       </div>
+
+      {/* Minimum konaklama istisnası: yalnızca açık onayla kaydet. */}
+      {showMinimumConfirm && minimumAltinda && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !saving) {
+              setShowMinimumConfirm(false);
+            }
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="minimum-uyari-baslik"
+            aria-describedby="minimum-uyari-aciklama"
+            className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-5 shadow-2xl sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+                <AlertTriangle size={24} />
+              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setShowMinimumConfirm(false)}
+                aria-label="Uyarıyı kapat"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
+              >
+                <X size={19} />
+              </button>
+            </div>
+            <h2
+              id="minimum-uyari-baslik"
+              className="mt-4 text-lg font-bold text-slate-900"
+            >
+              Minimum konaklama süresi altında
+            </h2>
+            <p
+              id="minimum-uyari-aciklama"
+              className="mt-2 text-sm leading-6 text-slate-600"
+            >
+              <strong>{getVillaName(currentVilla)}</strong> için minimum
+              konaklama süresi <strong>{minimumKonaklama} gece</strong>,
+              seçtiğiniz süre ise
+              <strong> {nights} gece</strong>. Bu kuralı istisna olarak aşmak ve
+              rezervasyonu yine de oluşturmak istiyor musunuz?
+            </p>
+            <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-700">
+              <div className="flex justify-between gap-3">
+                <span className="text-slate-500">Giriş</span>
+                <strong>{form.girisTarihi}</strong>
+              </div>
+              <div className="mt-2 flex justify-between gap-3">
+                <span className="text-slate-500">Çıkış</span>
+                <strong>{form.cikisTarihi}</strong>
+              </div>
+              <div className="mt-2 flex justify-between gap-3">
+                <span className="text-slate-500">Eksik gece</span>
+                <strong>{minimumKonaklama - nights}</strong>
+              </div>
+            </div>
+            <p className="mt-3 text-xs leading-5 text-slate-500">
+              Onay yalnızca minimum konaklama kuralını aşar. Takvim çakışması,
+              kapasite ve fiyat kontrolleri devam eder.
+            </p>
+            <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setShowMinimumConfirm(false)}
+                className="h-11 rounded-xl border border-slate-200 px-5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                disabled={saving || !canSave}
+                onClick={() => void submitReservation(true)}
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-amber-600 px-5 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                {saving ? (
+                  <Loader2 size={17} className="animate-spin" />
+                ) : (
+                  <CheckCircle2 size={17} />
+                )}
+                {saving ? "Kaydediliyor..." : "Yine de oluştur"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </form>
   );
 }
