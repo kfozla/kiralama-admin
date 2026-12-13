@@ -28,6 +28,7 @@ import {
 const LEGEND = [
   { label: "Müsait", color: "bg-emerald-500" },
   { label: "Bloke", color: "bg-red-500" },
+  { label: "iCal", color: "bg-violet-500" },
   { label: "İndirim", color: "bg-emerald-600" },
 ];
 
@@ -365,6 +366,14 @@ export default function EmlakCalendar({
                   const block = getBlockingEvent(day, events);
 
                   const style = getEventStyle(block);
+                  const cellStyle = block?.isIcalBlock
+                    ? {
+                        ...style,
+                        cell: "border-violet-200 bg-violet-50",
+                        dot: "bg-violet-500",
+                        label: "iCal kaynaklı bloke",
+                      }
+                    : style;
 
                   const priceInfo = getDailyPriceInfo(day, priceRanges);
                   const discount = discounts.find(
@@ -394,7 +403,7 @@ export default function EmlakCalendar({
                       className={`relative flex min-h-[105px] select-none flex-col rounded-xl border p-1.5 pb-10 transition sm:min-h-[125px] sm:p-3 sm:pb-10 ${
                         selected
                           ? "border-blue-400 bg-blue-100 ring-2 ring-blue-200"
-                          : style.cell
+                          : cellStyle.cell
                       } ${
                         canSelect && !block
                           ? "cursor-crosshair hover:border-blue-400"
@@ -413,8 +422,8 @@ export default function EmlakCalendar({
                         </span>
 
                         <span
-                          className={`h-2 w-2 rounded-full ${style.dot}`}
-                          title={style.label}
+                          className={`h-2 w-2 rounded-full ${cellStyle.dot}`}
+                          title={cellStyle.label}
                         />
                       </div>
 
@@ -475,6 +484,8 @@ export default function EmlakCalendar({
                 <div className="pointer-events-none absolute inset-0 grid grid-cols-7 gap-1.5 sm:gap-2">
                   {segments.map((segment) => {
                     const automatic = segment.event.isReservationBlock;
+                    const isIcal = segment.event.isIcalBlock;
+                    const protectedBlock = automatic || isIcal;
 
                     return (
                       <div
@@ -482,27 +493,38 @@ export default function EmlakCalendar({
                         style={{
                           gridColumn: `${segment.startColumn} / ${segment.endColumn}`,
                         }}
-                        className="pointer-events-auto relative z-10 mb-1 flex h-7 self-end items-center justify-between gap-1 rounded-md bg-red-500 px-2 text-white shadow-sm"
+                        className={`pointer-events-auto relative z-10 mb-1 flex h-7 self-end items-center justify-between gap-1 rounded-md px-2 text-white shadow-sm ${
+                          isIcal ? "bg-violet-500" : "bg-red-500"
+                        }`}
                       >
                         <button
                           type="button"
                           onClick={() => onEventClick(segment.event)}
                           className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                           title={
-                            automatic
-                              ? "Rezervasyona bağlı bloke"
-                              : segment.event.description || "Manuel bloke"
+                            isIcal
+                              ? segment.event.description ||
+                                "iCal kaynaklı bloke"
+                              : automatic
+                                ? "Rezervasyona bağlı bloke"
+                                : segment.event.description || "Manuel bloke"
                           }
                         >
                           <LockKeyhole size={12} className="shrink-0" />
 
                           <span className="truncate text-[10px] font-semibold sm:text-xs">
-                            {segment.isBeginning ? "Bloke" : "Bloke devamı"}
+                            {isIcal
+                              ? segment.isBeginning
+                                ? "iCal Bloke"
+                                : "iCal devamı"
+                              : segment.isBeginning
+                                ? "Bloke"
+                                : "Bloke devamı"}
                           </span>
                         </button>
 
                         {/* Yalnızca manuel blokeler silinebilir */}
-                        {segment.showDelete && !automatic && (
+                        {segment.showDelete && !protectedBlock && (
                           <button
                             type="button"
                             disabled={deleting}

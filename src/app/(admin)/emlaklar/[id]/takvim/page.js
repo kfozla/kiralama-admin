@@ -15,6 +15,7 @@ import {
   RefreshCw,
   AlertCircle,
   CheckCircle2,
+  CalendarSync,
 } from "lucide-react";
 
 import {
@@ -37,6 +38,7 @@ import {
 } from "@/utils/emlakCalendar";
 
 import EmlakCalendar from "@/components/emlak/takvim/emlakCalendar";
+import EmlakIcalPanel from "@/components/emlak/takvim/emlakIcalPanel";
 import CalendarSelectionChoice from "@/components/emlak/takvim/calendarSelectionChoice";
 import DeleteDiscountModal from "@/components/emlak/takvim/deleteDiscountModal";
 import CalendarDiscountList from "@/components/emlak/takvim/calendarDiscountList";
@@ -172,7 +174,18 @@ export default function EmlakTakvimPage() {
   }, [id, refreshKey]);
 
   // ARTIK SADECE BLOKE KAYITLARI
-  const events = useMemo(() => normalizeCalendarEvents(blocks), [blocks]);
+  const events = useMemo(() => {
+    const normalized = normalizeCalendarEvents(blocks);
+    const byId = new Map(blocks.map((block) => [String(block.id), block]));
+
+    return normalized.map((event) => {
+      const original = byId.get(String(event.id));
+      return {
+        ...event,
+        isIcalBlock: Boolean(original?.icalEtkinlikId ?? event.icalEtkinlikId),
+      };
+    });
+  }, [blocks]);
 
   const rawPriceRanges = useMemo(() => normalizePriceRanges(prices), [prices]);
   const priceRanges = useMemo(
@@ -308,6 +321,7 @@ export default function EmlakTakvimPage() {
     if (
       !blockToDelete ||
       blockToDelete.isReservationBlock ||
+      blockToDelete.isIcalBlock ||
       busy ||
       loadError
     ) {
@@ -403,7 +417,7 @@ export default function EmlakTakvimPage() {
 
   // REZERVASYON BLOKELERİ İÇİN SİLME AÇILMASIN
   const openBlockDelete = (block) => {
-    if (block.isReservationBlock) return;
+    if (block.isReservationBlock || block.isIcalBlock) return;
 
     setSelectedEvent(null);
     setBlockError("");
@@ -502,6 +516,19 @@ export default function EmlakTakvimPage() {
           <Wallet size={18} />
           Fiyat Yönetimi
         </button>
+
+        <button
+          type="button"
+          onClick={() => changeTab("ical")}
+          className={`flex flex-1 items-center justify-center gap-2 rounded-xl px-2 py-3 text-xs font-semibold transition sm:px-4 sm:text-sm ${
+            activeTab === "ical"
+              ? "bg-blue-600 text-white shadow-sm"
+              : "text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+          }`}
+        >
+          <CalendarSync size={18} />
+          iCal Entegrasyonu
+        </button>
       </div>
 
       {/* BİLGİ MESAJI */}
@@ -592,11 +619,11 @@ export default function EmlakTakvimPage() {
           />
           <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
             <p className="text-sm leading-6 text-slate-600">
-              Yeşil günler müsait, kırmızı günler blokelidir. Rezervasyon
-              onaylandığında backend otomatik bloke oluşturur. Manuel blokeler
-              takvimden kaldırılabilir; rezervasyona bağlı blokeler ise yalnızca
-              rezervasyon işlemleriyle yönetilir. Gecelik fiyatları değiştirmek
-              için{" "}
+              Yeşil günler müsait, kırmızı günler manuel/rezervasyon blokesi,
+              mor günler dış iCal blokesidir. Rezervasyon onaylandığında backend
+              otomatik bloke oluşturur. Yalnızca manuel blokeler takvimden
+              kaldırılabilir. iCal blokeleri kaynak takvimden yönetilir. Gecelik
+              fiyatları değiştirmek için{" "}
               <button
                 type="button"
                 onClick={() => changeTab("prices")}
@@ -608,6 +635,8 @@ export default function EmlakTakvimPage() {
             </p>
           </div>
         </div>
+      ) : activeTab === "ical" ? (
+        <EmlakIcalPanel emlakId={id} onCalendarChanged={refresh} />
       ) : (
         <EmlakFiyatTable
           prices={prices}
@@ -667,7 +696,11 @@ export default function EmlakTakvimPage() {
           }
         }}
         onDelete={(event) => {
-          if (event.type === "block" && !event.isReservationBlock) {
+          if (
+            event.type === "block" &&
+            !event.isReservationBlock &&
+            !event.isIcalBlock
+          ) {
             openBlockDelete(event);
           }
         }}
