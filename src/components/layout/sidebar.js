@@ -22,6 +22,7 @@ import {
   CalendarPlus,
   Search,
   Headset,
+  BadgePercent,
 } from "lucide-react";
 
 const mainMenu = [
@@ -79,6 +80,11 @@ const rezervasyonMenu = [
     label: "Rezervasyon Takvimi",
     href: "/rezervasyonlar/takvim",
     icon: CalendarRange,
+  },
+  {
+    label: "Firsatlar ",
+    href: "/firsatlar",
+    icon: BadgePercent,
   },
 ];
 const OperasyonMerkeziMenu = [
