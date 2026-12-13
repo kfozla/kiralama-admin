@@ -7,6 +7,7 @@ import {
   CalendarDays,
   MousePointer2,
   LockKeyhole,
+  Percent,
   X,
 } from "lucide-react";
 
@@ -27,6 +28,7 @@ import {
 const LEGEND = [
   { label: "Müsait", color: "bg-emerald-500" },
   { label: "Bloke", color: "bg-red-500" },
+  { label: "İndirim", color: "bg-emerald-600" },
 ];
 
 function splitIntoWeeks(days) {
@@ -41,6 +43,32 @@ function splitIntoWeeks(days) {
   }
 
   return result;
+}
+
+function getWeekDiscountSegments(week, discounts, lastVisibleDay) {
+  return discounts
+    .map((discount) => {
+      const indexes = week
+        .map((day, index) =>
+          day && discount.baslangicTarihi <= day && day < discount.bitisTarihi
+            ? index
+            : -1,
+        )
+        .filter((index) => index !== -1);
+      if (!indexes.length) return null;
+      const first = indexes[0];
+      const last = indexes[indexes.length - 1];
+      const segmentLastDay = week[last];
+      return {
+        discount,
+        startColumn: first + 1,
+        endColumn: last + 2,
+        showDelete:
+          addDays(segmentLastDay, 1) >= discount.bitisTarihi ||
+          segmentLastDay === lastVisibleDay,
+      };
+    })
+    .filter(Boolean);
 }
 
 function getWeekBlockSegments(week, events, lastVisibleDay) {
@@ -83,6 +111,8 @@ export default function EmlakCalendar({
   onRangeSelect,
   onEventClick,
   onBlockDelete,
+  discounts = [],
+  onDiscountDelete,
 }) {
   const [dragStart, setDragStart] = useState(null);
   const [dragEnd, setDragEnd] = useState(null);
@@ -222,7 +252,7 @@ export default function EmlakCalendar({
             </h2>
 
             <p className="mt-1 text-sm text-slate-500">
-              Boş günleri seçerek bloke oluşturun.
+              Boş günleri seçerek bloke veya indirim oluşturun.
             </p>
           </div>
 
@@ -290,7 +320,7 @@ export default function EmlakCalendar({
 
         {!canSelect && (
           <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
-            Yeni bloke oluşturma şu anda kullanılamıyor.
+            Yeni takvim işlemi şu anda kullanılamıyor.
           </p>
         )}
       </div>
@@ -311,6 +341,11 @@ export default function EmlakCalendar({
         <div className="space-y-1.5 sm:space-y-2">
           {weeks.map((week, weekIndex) => {
             const segments = getWeekBlockSegments(week, events, lastVisibleDay);
+            const discountSegments = getWeekDiscountSegments(
+              week,
+              discounts,
+              lastVisibleDay,
+            );
 
             return (
               <div
@@ -332,6 +367,9 @@ export default function EmlakCalendar({
                   const style = getEventStyle(block);
 
                   const priceInfo = getDailyPriceInfo(day, priceRanges);
+                  const discount = discounts.find(
+                    (d) => d.baslangicTarihi <= day && day < d.bitisTarihi,
+                  );
 
                   const selected = isSelectedDay(day, preview);
 
@@ -393,10 +431,45 @@ export default function EmlakCalendar({
                             ? "Çakışma"
                             : formatPrice(priceInfo.price)}
                         </span>
+                        {discount && (
+                          <span className="mt-1 inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                            %{discount.indirimYuzdesi} indirim
+                          </span>
+                        )}
                       </div>
                     </div>
                   );
                 })}
+
+                {/* TAKVİM İNDİRİM ŞERİTLERİ */}
+                <div className="pointer-events-none absolute inset-0 grid grid-cols-7 gap-1.5 sm:gap-2">
+                  {discountSegments.map((segment) => (
+                    <div
+                      key={`discount-${segment.discount.id}`}
+                      style={{
+                        gridColumn: `${segment.startColumn} / ${segment.endColumn}`,
+                      }}
+                      className="relative z-20 mt-9 flex h-6 self-start items-center justify-between gap-1 rounded-md bg-emerald-600 px-2 text-white shadow-sm"
+                    >
+                      <span className="flex min-w-0 items-center gap-1 truncate text-[10px] font-semibold sm:text-xs">
+                        <Percent size={12} className="shrink-0" />%
+                        {segment.discount.indirimYuzdesi} İndirim
+                      </span>
+                      {segment.showDelete && onDiscountDelete && (
+                        <button
+                          type="button"
+                          disabled={deleting}
+                          onClick={() => onDiscountDelete(segment.discount)}
+                          title="İndirimi kaldır"
+                          aria-label="İndirimi kaldır"
+                          className="pointer-events-auto flex h-5 w-5 shrink-0 items-center justify-center rounded bg-emerald-800 hover:bg-emerald-900 disabled:opacity-50"
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
 
                 {/* BİRLEŞİK BLOKE ŞERİTLERİ */}
                 <div className="pointer-events-none absolute inset-0 grid grid-cols-7 gap-1.5 sm:gap-2">

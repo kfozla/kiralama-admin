@@ -37,6 +37,15 @@ import {
 } from "@/utils/emlakCalendar";
 
 import EmlakCalendar from "@/components/emlak/takvim/emlakCalendar";
+import CalendarSelectionChoice from "@/components/emlak/takvim/calendarSelectionChoice";
+import DeleteDiscountModal from "@/components/emlak/takvim/deleteDiscountModal";
+import CalendarDiscountList from "@/components/emlak/takvim/calendarDiscountList";
+import {
+  getEmlakIndirimleri,
+  createEmlakIndirim,
+  deleteEmlakIndirim,
+} from "@/app/services/emlakIndirim.service";
+import { applyCalendarDiscounts } from "@/utils/emlakIndirim";
 import CalendarActionModal from "@/components/emlak/takvim/calendarActionModal";
 import CalendarEventModal from "@/components/emlak/takvim/calendarEventModal";
 import DeleteBlockModal from "@/components/emlak/takvim/deleteBlockModal";
@@ -70,6 +79,11 @@ export default function EmlakTakvimPage() {
   const [emlak, setEmlak] = useState(null);
   const [blocks, setBlocks] = useState([]);
   const [prices, setPrices] = useState([]);
+  const [discounts, setDiscounts] = useState([]);
+  const [selectionChoiceOpen, setSelectionChoiceOpen] = useState(false);
+  const [discountError, setDiscountError] = useState("");
+  const [discountToDelete, setDiscountToDelete] = useState(null);
+  const [discountDeleteError, setDiscountDeleteError] = useState("");
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -112,19 +126,26 @@ export default function EmlakTakvimPage() {
         getTakvimEmlak(id),
         getTakvimBlokeleri(id),
         getTakvimFiyatlari(id),
+        getEmlakIndirimleri(id),
       ]);
 
       if (!active) return;
 
-      const [emlakResult, blockResult, priceResult] = results;
+      const [emlakResult, blockResult, priceResult, discountResult] = results;
 
       setEmlak(emlakResult.status === "fulfilled" ? emlakResult.value : null);
 
       setBlocks(blockResult.status === "fulfilled" ? blockResult.value : []);
 
       setPrices(priceResult.status === "fulfilled" ? priceResult.value : []);
+      setDiscounts(
+        discountResult.status === "fulfilled" &&
+          Array.isArray(discountResult.value)
+          ? discountResult.value
+          : [],
+      );
 
-      const names = ["Emlak", "Bloke", "Fiyat"];
+      const names = ["Emlak", "Bloke", "Fiyat", "İndirim"];
 
       const errors = results
         .map((result, index) => {
@@ -153,13 +174,17 @@ export default function EmlakTakvimPage() {
   // ARTIK SADECE BLOKE KAYITLARI
   const events = useMemo(() => normalizeCalendarEvents(blocks), [blocks]);
 
-  const priceRanges = useMemo(() => normalizePriceRanges(prices), [prices]);
+  const rawPriceRanges = useMemo(() => normalizePriceRanges(prices), [prices]);
+  const priceRanges = useMemo(
+    () => applyCalendarDiscounts(rawPriceRanges, discounts),
+    [rawPriceRanges, discounts],
+  );
 
   const priceConflicts = useMemo(() => {
-    for (let i = 0; i < priceRanges.length; i++) {
-      for (let j = i + 1; j < priceRanges.length; j++) {
-        const a = priceRanges[i];
-        const b = priceRanges[j];
+    for (let i = 0; i < rawPriceRanges.length; i++) {
+      for (let j = i + 1; j < rawPriceRanges.length; j++) {
+        const a = rawPriceRanges[i];
+        const b = rawPriceRanges[j];
 
         if (a.start < b.end && b.start < a.end) {
           return true;
@@ -168,7 +193,7 @@ export default function EmlakTakvimPage() {
     }
 
     return false;
-  }, [priceRanges]);
+  }, [rawPriceRanges]);
 
   const busy = loading || saving || deleting;
   const canSelect = !busy && !loadError;
@@ -177,6 +202,7 @@ export default function EmlakTakvimPage() {
     setActiveTab(tab);
     setNotice("");
     setSelection(null);
+    setSelectionChoiceOpen(false);
     setSelectedEvent(null);
   };
 
@@ -184,6 +210,7 @@ export default function EmlakTakvimPage() {
     setYear(newYear);
     setMonth(newMonth);
     setSelection(null);
+    setSelectionChoiceOpen(false);
     setSelectedEvent(null);
   };
 
@@ -203,6 +230,8 @@ export default function EmlakTakvimPage() {
     }
 
     setSelection(range);
+    setSelectionChoiceOpen(true);
+    setDiscountError("");
   };
 
   // MANUEL BLOKE OLUŞTUR
@@ -220,12 +249,57 @@ export default function EmlakTakvimPage() {
       });
 
       setSelection(null);
+      setSelectionChoiceOpen(false);
       setNotice("Bloke kaydı başarıyla oluşturuldu.");
       refresh();
     } catch (error) {
       setBlockError(takvimApiError(error));
     } finally {
       setSaving(false);
+    }
+  };
+
+  // TAKVİM İNDİRİMİ EKLE
+  const handleCreateDiscount = async (percentage) => {
+    if (!selection || busy || loadError) return;
+    setSaving(true);
+    setDiscountError("");
+    try {
+      await createEmlakIndirim(id, {
+        baslangicTarihi: selection.start,
+        bitisTarihi: selection.end,
+        indirimYuzdesi: percentage,
+      });
+      setSelection(null);
+      setSelectionChoiceOpen(false);
+      setNotice(`%${percentage} takvim indirimi oluşturuldu.`);
+      refresh();
+    } catch (error) {
+      setDiscountError(takvimApiError(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openDiscountDelete = (item) => {
+    if (busy) return;
+    setDiscountDeleteError("");
+    setDiscountToDelete(item);
+  };
+
+  const handleDeleteDiscount = async () => {
+    if (!discountToDelete || busy) return;
+    setDeleting(true);
+    setDiscountDeleteError("");
+    try {
+      await deleteEmlakIndirim(discountToDelete.id);
+      setDiscountToDelete(null);
+      setNotice("Takvim indirimi kaldırıldı.");
+      refresh();
+    } catch (error) {
+      setDiscountDeleteError(takvimApiError(error));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -507,8 +581,15 @@ export default function EmlakTakvimPage() {
               setSelectedEvent(event);
             }}
             onBlockDelete={openBlockDelete}
+            discounts={discounts}
+            onDiscountDelete={openDiscountDelete}
           />
 
+          <CalendarDiscountList
+            discounts={discounts}
+            deleting={deleting}
+            onDelete={openDiscountDelete}
+          />
           <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
             <p className="text-sm leading-6 text-slate-600">
               Yeşil günler müsait, kırmızı günler blokelidir. Rezervasyon
@@ -540,9 +621,27 @@ export default function EmlakTakvimPage() {
         />
       )}
 
+      {/* TARİH SEÇİMİ: BLOKE / İNDİRİM */}
+      <CalendarSelectionChoice
+        selection={selectionChoiceOpen ? selection : null}
+        saving={saving}
+        error={discountError}
+        onBlock={() => {
+          setSelectionChoiceOpen(false);
+          setDiscountError("");
+        }}
+        onDiscount={handleCreateDiscount}
+        onClose={() => {
+          if (!saving) {
+            setSelectionChoiceOpen(false);
+            setSelection(null);
+          }
+        }}
+      />
+
       {/* MANUEL BLOKE OLUŞTUR */}
       <CalendarActionModal
-        selection={selection}
+        selection={selectionChoiceOpen ? null : selection}
         mode="block"
         saving={saving}
         error={blockError}
@@ -550,6 +649,7 @@ export default function EmlakTakvimPage() {
         onClose={() => {
           if (!saving) {
             setSelection(null);
+            setSelectionChoiceOpen(false);
             setBlockError("");
           }
         }}
@@ -583,6 +683,20 @@ export default function EmlakTakvimPage() {
           if (!deleting) {
             setBlockToDelete(null);
             setBlockError("");
+          }
+        }}
+      />
+
+      {/* TAKVİM İNDİRİMİ SİL */}
+      <DeleteDiscountModal
+        discount={discountToDelete}
+        deleting={deleting}
+        error={discountDeleteError}
+        onConfirm={handleDeleteDiscount}
+        onClose={() => {
+          if (!deleting) {
+            setDiscountToDelete(null);
+            setDiscountDeleteError("");
           }
         }}
       />

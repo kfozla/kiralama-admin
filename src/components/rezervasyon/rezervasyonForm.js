@@ -22,6 +22,7 @@ import {
   Info,
 } from "lucide-react";
 import { createRezervasyon } from "@/app/services/rezervasyon.service";
+import { getEmlakIndirimleri } from "@/app/services/emlakIndirim.service";
 import {
   getTakvimBlokeleri,
   getTakvimFiyatlari,
@@ -86,6 +87,7 @@ export default function rezervasyonForm() {
   const [selectedVilla, setSelectedVilla] = useState(null);
   const [blokeler, setBlokeler] = useState([]);
   const [fiyatlar, setFiyatlar] = useState([]);
+  const [takvimIndirimleri, setTakvimIndirimleri] = useState([]);
   const [loadingEmlak, setLoadingEmlak] = useState(false);
   const [loadingTakvim, setLoadingTakvim] = useState(false);
   const [takvimLoaded, setTakvimLoaded] = useState(false);
@@ -138,6 +140,7 @@ export default function rezervasyonForm() {
     if (!selectedEmlakId) {
       setBlokeler([]);
       setFiyatlar([]);
+      setTakvimIndirimleri([]);
       setTakvimLoaded(false);
       setLoadingTakvim(false);
       return;
@@ -148,15 +151,24 @@ export default function rezervasyonForm() {
       setTakvimLoaded(false);
       setBlokeler([]);
       setFiyatlar([]);
+      setTakvimIndirimleri([]);
       setError("");
       try {
-        const [blocks, prices] = await Promise.all([
+        // Başarısız indirim isteğinde normal fiyatı doğruymuş gibi göstermeyelim.
+        const [blocks, prices, discounts] = await Promise.all([
           getTakvimBlokeleri(selectedEmlakId),
           getTakvimFiyatlari(selectedEmlakId),
+          getEmlakIndirimleri(selectedEmlakId),
         ]);
         if (!active) return;
+        if (!Array.isArray(discounts)) {
+          throw new Error(
+            "Takvim indirimleri beklenen liste biçiminde gelmedi.",
+          );
+        }
         setBlokeler(blocks);
         setFiyatlar(prices);
+        setTakvimIndirimleri(discounts);
         setTakvimLoaded(true);
       } catch (err) {
         if (active) setError(takvimApiError(err));
@@ -211,12 +223,25 @@ export default function rezervasyonForm() {
       ),
     );
   }, [blokeler, form.girisTarihi, form.cikisTarihi, nights, takvimLoaded]);
+  // İndirim öncesi gecelik fiyatları tek tek hesapla.
+  // Backend de her geceyi [giriş, çıkış) aralığında hesaplıyor.
   const priceSummary = useMemo(() => {
     if (!takvimLoaded || nights <= 0) {
-      return { total: null, valid: false, missing: [] };
+      return {
+        total: null,
+        originalTotal: null,
+        calendarDiscountTotal: 0,
+        discountedNights: 0,
+        valid: false,
+        missing: [],
+      };
     }
-    let total = 0;
+
+    let originalTotal = 0;
+    let discountedTotal = 0;
+    let discountedNights = 0;
     const missing = [];
+
     for (
       let day = form.girisTarihi;
       day < form.cikisTarihi;
@@ -225,16 +250,62 @@ export default function rezervasyonForm() {
       const info = getDailyPriceInfo(day, priceRanges);
       if (info.conflict || info.price == null) {
         missing.push(day);
-      } else {
-        total += info.price;
+        continue;
       }
+
+      const normalNightPrice = Number(info.price);
+      if (!Number.isFinite(normalNightPrice) || normalNightPrice < 0) {
+        missing.push(day);
+        continue;
+      }
+
+      const matchingDiscounts = takvimIndirimleri.filter((item) => {
+        const start = String(item.baslangicTarihi ?? "").slice(0, 10);
+        const end = String(item.bitisTarihi ?? "").slice(0, 10);
+        return start <= day && day < end;
+      });
+
+      // İndirimlerin çakışması veya geçersiz yüzde sessizce geçilmez.
+      if (matchingDiscounts.length > 1) {
+        missing.push(day);
+        continue;
+      }
+
+      let nightlyPrice = normalNightPrice;
+      if (matchingDiscounts.length === 1) {
+        const percent = Number(matchingDiscounts[0].indirimYuzdesi);
+        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+          missing.push(day);
+          continue;
+        }
+        // Backend: Math.Round(..., 2, AwayFromZero), pozitif para tutarları.
+        nightlyPrice = roundMoney((normalNightPrice * (100 - percent)) / 100);
+        discountedNights += 1;
+      }
+
+      originalTotal += normalNightPrice;
+      discountedTotal += nightlyPrice;
     }
+
+    const valid = missing.length === 0;
     return {
-      total: missing.length === 0 ? total : null,
-      valid: missing.length === 0,
+      total: valid ? roundMoney(discountedTotal) : null,
+      originalTotal: valid ? roundMoney(originalTotal) : null,
+      calendarDiscountTotal: valid
+        ? roundMoney(originalTotal - discountedTotal)
+        : 0,
+      discountedNights: valid ? discountedNights : 0,
+      valid,
       missing,
     };
-  }, [takvimLoaded, nights, form.girisTarihi, form.cikisTarihi, priceRanges]);
+  }, [
+    takvimLoaded,
+    nights,
+    form.girisTarihi,
+    form.cikisTarihi,
+    priceRanges,
+    takvimIndirimleri,
+  ]);
   const hasarDepozitosu = Number(currentVilla?.hasarDepozitosu ?? 0);
 
   // Bu hesaplama yalnızca önizleme içindir. Kesin tutarlar backend'de hesaplanır.
@@ -698,7 +769,7 @@ export default function rezervasyonForm() {
               Fiyat ve Rezervasyon Özeti
             </h2>
             <p className="mt-1 text-xs text-slate-500">
-              Gecelik fiyatlardan hesaplanan tahmini tutar
+              Takvim ve rezervasyon indirimleri dahil tahmini tutar
             </p>
           </div>
         </div>
@@ -741,11 +812,38 @@ export default function rezervasyonForm() {
           </div>
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-3">
-              <span className="text-sm text-slate-600">Konaklama Bedeli</span>
+              <span className="text-sm text-slate-600">
+                {priceSummary.calendarDiscountTotal > 0
+                  ? "İndirimsiz Konaklama Bedeli"
+                  : "Konaklama Bedeli"}
+              </span>
               <span className="text-sm font-semibold text-slate-800">
-                {priceSummary.valid ? formatPrice(priceSummary.total) : "—"}
+                {priceSummary.valid
+                  ? formatPrice(priceSummary.originalTotal)
+                  : "—"}
               </span>
             </div>
+
+            {priceSummary.valid && priceSummary.calendarDiscountTotal > 0 && (
+              <>
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className="text-emerald-700">
+                    Takvim indirimi ({priceSummary.discountedNights} gece)
+                  </span>
+                  <span className="font-semibold text-emerald-700">
+                    −{formatPrice(priceSummary.calendarDiscountTotal)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-3 text-sm">
+                  <span className="text-slate-600">
+                    Takvim İndirimli Konaklama
+                  </span>
+                  <span className="font-semibold text-slate-800">
+                    {formatPrice(priceSummary.total)}
+                  </span>
+                </div>
+              </>
+            )}
 
             {priceSummary.valid && genelIndirim > 0 && (
               <div className="flex justify-between gap-3 text-sm">
@@ -826,9 +924,9 @@ export default function rezervasyonForm() {
             )}
             {nights > 0 && takvimLoaded && !priceSummary.valid && (
               <p className="mt-3 text-xs text-red-600">
-                Seçilen tarihlerde fiyatı eksik veya çakışan günler var. Fiyat
-                Yönetimi sekmesinden ilgili günlerin fiyatlarını
-                tanımlamalısınız.
+                Seçilen tarihlerde fiyatı eksik, çakışan veya geçersiz indirim
+                bulunan günler var. Fiyat ve takvim indirim kayıtlarını kontrol
+                ediniz.
               </p>
             )}
 
@@ -972,7 +1070,9 @@ export default function rezervasyonForm() {
               </div>
               <div className="rounded-xl bg-slate-50 p-4 text-sm">
                 <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Brüt konaklama</span>
+                  <span className="text-slate-500">
+                    Konaklama (takvim indirimi sonrası)
+                  </span>
                   <strong>{formatPrice(brutKonaklama)}</strong>
                 </div>
                 <div className="mt-2 flex justify-between gap-2">
