@@ -23,6 +23,7 @@ import {
   Search,
   Headset,
   BadgePercent,
+  ChartNoAxesCombined,
 } from "lucide-react";
 
 const mainMenu = [
@@ -99,6 +100,11 @@ const muhasebeMenu = [
     label: "Muhasebe",
     href: "/muhasebe",
     icon: Wallet,
+  },
+  {
+    label: "Raporlar",
+    href: "/raporlar",
+    icon: ChartNoAxesCombined,
   },
 ];
 
