@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 
 import {
-  changeRezervasyonStatus,
   deleteRezervasyon,
   getPagedRezervasyonlar,
   getRezervasyonStats,
@@ -28,6 +27,10 @@ import RezervasyonFilters from "@/components/rezervasyon/rezervasyonFilters";
 import RezervasyonTable from "@/components/rezervasyon/rezervasyonTable";
 import RezervasyonDetailDrawer from "@/components/rezervasyon/rezervasyonDetailDrawer";
 import RezervasyonActionModal from "@/components/rezervasyon/rezervasyonActionModal";
+import {
+  getSmsAyarlari,
+  changeRezervasyonStatusWithSms,
+} from "@/app/services/sms.service";
 
 const EMPTY_FILTERS = {
   search: "",
@@ -68,6 +71,45 @@ export default function RezervasyonlarPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
+  const [smsSettings, setSmsSettings] = useState(null);
+  const [smsSettingsLoading, setSmsSettingsLoading] = useState(false);
+  const [smsSettingsError, setSmsSettingsError] = useState("");
+  const [smsGonderilsinMi, setSmsGonderilsinMi] = useState(false);
+
+  // Onay modalı açılınca her defasında acentenin güncel SMS ayarlarını çek.
+  useEffect(() => {
+    if (selectedAction?.type !== "approve" && selectedAction?.type !== "cancel")
+      return;
+    const controller = new AbortController();
+    let alive = true;
+    setSmsSettings(null);
+    setSmsGonderilsinMi(false);
+    setSmsSettingsError("");
+    setSmsSettingsLoading(true);
+    getSmsAyarlari(controller.signal)
+      .then((data) => {
+        if (!alive) return;
+        setSmsSettings(data);
+        const automated =
+          selectedAction.type === "approve"
+            ? data?.onayOtomatikGonder
+            : data?.iptalOtomatikGonder;
+        setSmsGonderilsinMi(Boolean(data?.aktif && automated));
+      })
+      .catch((err) => {
+        if (!alive || controller.signal.aborted) return;
+        setSmsSettingsError(
+          err?.response?.data?.message || "SMS ayarlarına ulaşılamıyor.",
+        );
+      })
+      .finally(() => {
+        if (alive) setSmsSettingsLoading(false);
+      });
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [selectedAction]);
 
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   //stats
@@ -322,9 +364,17 @@ export default function RezervasyonlarPage() {
 
     try {
       if (type === "approve") {
-        await changeRezervasyonStatus(reservation.id, 1);
+        await changeRezervasyonStatusWithSms(
+          reservation.id,
+          1,
+          Boolean(smsSettings?.aktif && smsGonderilsinMi),
+        );
       } else if (type === "cancel") {
-        await changeRezervasyonStatus(reservation.id, 2);
+        await changeRezervasyonStatusWithSms(
+          reservation.id,
+          2,
+          Boolean(smsSettings?.aktif && smsGonderilsinMi),
+        );
       } else if (type === "delete") {
         await deleteRezervasyon(reservation.id);
       } else {
@@ -332,8 +382,10 @@ export default function RezervasyonlarPage() {
       }
 
       const messages = {
-        approve: "Rezervasyon onaylandı. Villa takvimi bloke edildi.",
-        cancel: "Rezervasyon iptal edildi. Otomatik bloke kaldırıldı.",
+        approve:
+          "Rezervasyon onaylandı. Villa takvimi bloke edildi. SMS seçildiyse gönderim kuyruğuna alınır; SMS teslimatı ayrıca kontrol edilmelidir.",
+        cancel:
+          "Rezervasyon iptal edildi. Otomatik bloke kaldırıldı. SMS seçildiyse gönderim kuyruğuna alınır; teslimat geçmişten kontrol edilmelidir.",
         delete: "Rezervasyon silindi.",
       };
 
@@ -549,6 +601,11 @@ export default function RezervasyonlarPage() {
           }
         }}
         onConfirm={confirmReservationAction}
+        smsSettings={smsSettings}
+        smsSettingsLoading={smsSettingsLoading}
+        smsSettingsError={smsSettingsError}
+        smsGonderilsinMi={smsGonderilsinMi}
+        onSmsChoiceChange={setSmsGonderilsinMi}
       />
     </div>
   );

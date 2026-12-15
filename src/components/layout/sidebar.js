@@ -24,6 +24,7 @@ import {
   Headset,
   BadgePercent,
   ChartNoAxesCombined,
+  MessageSquareText,
 } from "lucide-react";
 
 const mainMenu = [
@@ -93,6 +94,11 @@ const OperasyonMerkeziMenu = [
     label: "Operasyon Merkezi",
     href: "/operasyon-merkezi",
     icon: Headset,
+  },
+  {
+    label: "Sms Ayarları",
+    href: "/sms-ayarlari",
+    icon: MessageSquareText,
   },
 ];
 const muhasebeMenu = [
