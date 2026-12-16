@@ -25,6 +25,7 @@ import {
   BadgePercent,
   ChartNoAxesCombined,
   MessageSquareText,
+  FileSpreadsheet,
 } from "lucide-react";
 
 const mainMenu = [
@@ -65,6 +66,11 @@ const emlakMenu = [
     label: "Bölgeler",
     href: "/bolgeler",
     icon: MapPin,
+  },
+  {
+    label: "Toplu İşlemler",
+    href: "/toplu-islemler",
+    icon: ScrollText,
   },
 ];
 const rezervasyonMenu = [
@@ -111,6 +117,11 @@ const muhasebeMenu = [
     label: "Raporlar",
     href: "/raporlar",
     icon: ChartNoAxesCombined,
+  },
+  {
+    label: "Portföy",
+    href: "/portfoy",
+    icon: FileSpreadsheet,
   },
 ];
 
